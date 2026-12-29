@@ -10,7 +10,8 @@ import {
 } from '@codemirror/view';
 
 const HIDDEN = Decoration.replace({});
-const mark = (cls: string) => Decoration.mark({ class: cls });
+const mark = (cls: string, attributes?: Record<string, string>) =>
+  Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
 const lineDeco = (cls: string) => Decoration.line({ class: cls });
 
 /** Кликабельный чекбокс задачи в Live Preview. */
@@ -84,14 +85,14 @@ function buildDecorations(view: EditorView): DecorationSet {
     lineSeen.add(key);
     items.push(lineDeco(cls).range(line.from));
   };
-  const addMark = (from: number, to: number, cls: string) => {
+  const addMark = (from: number, to: number, cls: string, attributes?: Record<string, string>) => {
     if (to <= from) {
       return;
     }
     if (doc.lineAt(from).number !== doc.lineAt(Math.max(from, to - 1)).number) {
       return; // марки не переносим через строки
     }
-    items.push(mark(cls).range(from, to));
+    items.push(mark(cls, attributes).range(from, to));
   };
   const addHide = (from: number, to: number) => {
     if (to > from) {
@@ -263,14 +264,18 @@ function buildDecorations(view: EditorView): DecorationSet {
       const innerStart = line.from + start + (embedded ? 3 : 2);
       const innerEnd = line.from + end - 2;
       const cls = embedded ? 'cm-wikilink cm-wikilink-embed' : 'cm-wikilink';
+      const target = (inner.split('|')[0] ?? '').split('#')[0]?.trim() ?? '';
+      const attrs = target
+        ? { 'data-wikilink': target, title: 'Ctrl+клик — открыть заметку' }
+        : undefined;
       const pipe = inner.indexOf('|');
       if (pipe >= 0) {
         const aliasStart = innerStart + pipe + 1;
         addHide(line.from + start, aliasStart);
-        addMark(aliasStart, innerEnd, cls);
+        addMark(aliasStart, innerEnd, cls, attrs);
       } else {
         addHide(line.from + start, innerStart);
-        addMark(innerStart, innerEnd, cls);
+        addMark(innerStart, innerEnd, cls, attrs);
       }
       addHide(innerEnd, line.from + end);
     }
@@ -283,12 +288,16 @@ function buildDecorations(view: EditorView): DecorationSet {
       }
       const raw = match[0];
       const label = match[1] ?? '';
+      const url = match[2] ?? '';
       const embedded = raw.startsWith('!');
       const labelStart = line.from + start + (embedded ? 2 : 1);
       const labelEnd = labelStart + label.length;
+      const attrs = embedded
+        ? undefined
+        : { 'data-href': url, title: 'Ctrl+клик — открыть ссылку' };
       addHide(line.from + start, labelStart);
       addHide(labelEnd, line.from + end);
-      addMark(labelStart, labelEnd, embedded ? 'cm-image' : 'cm-link');
+      addMark(labelStart, labelEnd, embedded ? 'cm-image' : 'cm-link', attrs);
     }
 
     if (!headingLines.has(n)) {

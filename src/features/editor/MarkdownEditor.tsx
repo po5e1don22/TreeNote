@@ -39,6 +39,10 @@ interface MarkdownEditorProps {
   ariaLabel?: string;
   /** Заголовки заметок пространства для автодополнения вики-ссылок `[[…`. */
   linkTitles?: string[];
+  /** Ctrl/Cmd+клик по вики-ссылке в Live Preview. */
+  onOpenWikilink?: (target: string) => void;
+  /** Ctrl/Cmd+клик по обычной ссылке в Live Preview. */
+  onOpenUrl?: (url: string) => void;
 }
 
 /** Источник автодополнения: после `[[` подсказывает заголовки заметок пространства. */
@@ -147,16 +151,25 @@ export function MarkdownEditor({
   handleRef,
   ariaLabel,
   linkTitles,
+  onOpenWikilink,
+  onOpenUrl,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
+  const onOpenWikilinkRef = useRef(onOpenWikilink);
+  const onOpenUrlRef = useRef(onOpenUrl);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
 
   useEffect(() => {
     onChangeRef.current = onChange;
   }, [onChange]);
+
+  useEffect(() => {
+    onOpenWikilinkRef.current = onOpenWikilink;
+    onOpenUrlRef.current = onOpenUrl;
+  }, [onOpenWikilink, onOpenUrl]);
 
   useEffect(() => {
     titlesRef.current = linkTitles ?? [];
@@ -195,6 +208,28 @@ export function MarkdownEditor({
         // раскладке перехватывает defaultKeymap CodeMirror, а на русской он не срабатывает.
         Prec.highest(
           EditorView.domEventHandlers({
+            mousedown(event) {
+              if (!(event.ctrlKey || event.metaKey)) {
+                return false;
+              }
+              const target = event.target instanceof HTMLElement ? event.target : null;
+              if (!target) {
+                return false;
+              }
+              const wikilink = target.closest<HTMLElement>('.cm-wikilink');
+              if (wikilink?.dataset.wikilink) {
+                event.preventDefault();
+                onOpenWikilinkRef.current?.(wikilink.dataset.wikilink);
+                return true;
+              }
+              const link = target.closest<HTMLElement>('.cm-link');
+              if (link?.dataset.href) {
+                event.preventDefault();
+                onOpenUrlRef.current?.(link.dataset.href);
+                return true;
+              }
+              return false;
+            },
             keydown(event, view) {
               if (event.isComposing) {
                 return false;
