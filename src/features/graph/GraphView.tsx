@@ -662,10 +662,12 @@ export function GraphView({
           return;
         }
         node.style.display = 'block';
-        node.style.left = `${world.x}px`;
-        node.style.top = `${world.y}px`;
-        node.style.width = `${world.width}px`;
-        node.style.height = `${world.height}px`;
+        // Рамка живёт в экранных координатах (сцена не масштабируется CSS-трансформацией).
+        const vp = viewportRef.current;
+        node.style.left = `${world.x * vp.zoom + vp.panX}px`;
+        node.style.top = `${world.y * vp.zoom + vp.panY}px`;
+        node.style.width = `${world.width * vp.zoom}px`;
+        node.style.height = `${world.height * vp.zoom}px`;
       };
       beginPointerSession(
         (moveEvent) => {
@@ -1300,11 +1302,16 @@ export function GraphView({
     const isSelected = selection.has(path);
     const hasChildren = childrenInfo.hasChildren(path);
     const hidden = childrenInfo.descendants.get(path) ?? 0;
+    const zoom = viewport.zoom;
+    // Сцена рендерится в экранных координатах (world × zoom + pan) без CSS-transform:
+    // это даёт чёткий текст на любом масштабе и избавляет WebKit от артефактов
+    // перерисовки при перетаскивании карточек на зуме.
     const style: CSSProperties = {
-      left: card.x,
-      top: card.y,
-      width: card.width,
-      height: card.height,
+      left: card.x * zoom + viewport.panX,
+      top: card.y * zoom + viewport.panY,
+      width: card.width * zoom,
+      height: card.height * zoom,
+      fontSize: `${13.5 * zoom}px`,
       zIndex: isSelected ? 10 : 1,
     };
     if (color) {
@@ -1312,9 +1319,9 @@ export function GraphView({
       style.backgroundColor = withAlpha(color.hex, 0.08);
     }
     if (isSelected) {
-      style.boxShadow = '0 0 0 2px var(--accent), 0 14px 32px rgb(0 0 0 / 0.28)';
+      style.boxShadow = '0 0 0 2px var(--accent), 0 10px 24px rgb(0 0 0 / 0.28)';
     } else if (color) {
-      style.boxShadow = `inset 3px 0 0 ${color.hex}, 0 12px 26px rgb(0 0 0 / 0.2)`;
+      style.boxShadow = `inset 3px 0 0 ${color.hex}, 0 10px 24px rgb(0 0 0 / 0.2)`;
     }
     return (
       <div
@@ -1337,14 +1344,14 @@ export function GraphView({
           }
           setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
         }}
-        className="absolute flex cursor-default flex-col overflow-hidden rounded-2xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
+        className="absolute flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
-        <div className="flex items-start justify-between gap-1.5 px-3.5 pt-3">
-          <h3 className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-snug font-semibold break-words text-ink">
+        <div className="flex items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
+          <h3 className="line-clamp-2 min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink">
             {note.title}
           </h3>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {note.favorite && <Star size={12} className="fill-accent text-accent" aria-hidden />}
+          <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
+            {note.favorite && <Star className="size-[1.1em] fill-accent text-accent" aria-hidden />}
             {hasChildren && (
               <button
                 type="button"
@@ -1356,11 +1363,10 @@ export function GraphView({
                   event.stopPropagation();
                   void toggleCollapsed(note);
                 }}
-                className="flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[10px] font-medium text-muted transition-colors hover:bg-line/60 hover:text-ink"
+                className="flex items-center gap-[0.2em] rounded-md px-[0.35em] py-[0.15em] text-[0.78em] font-medium text-muted transition-colors hover:bg-line/60 hover:text-ink"
               >
                 <ChevronRight
-                  size={12}
-                  className={`transition-transform ${note.collapsed ? '' : 'rotate-90'}`}
+                  className={`size-[1em] transition-transform ${note.collapsed ? '' : 'rotate-90'}`}
                   aria-hidden
                 />
                 {note.collapsed ? hidden : ''}
@@ -1376,22 +1382,22 @@ export function GraphView({
                 event.stopPropagation();
                 void toggleExpanded(note);
               }}
-              className="rounded-md p-1 text-muted transition-colors hover:bg-line/60 hover:text-ink"
+              className="rounded-md p-[0.3em] text-muted transition-colors hover:bg-line/60 hover:text-ink"
             >
               {note.expanded ? (
-                <Minimize2 size={12} aria-hidden />
+                <Minimize2 className="size-[1em]" aria-hidden />
               ) : (
-                <Maximize2 size={12} aria-hidden />
+                <Maximize2 className="size-[1em]" aria-hidden />
               )}
             </button>
           </div>
         </div>
         {note.expanded ? (
-          <div className="mt-1.5 min-h-0 flex-1 overflow-hidden px-3.5 pb-3 font-mono text-[11px] leading-[1.55] break-words whitespace-pre-wrap text-muted">
+          <div className="mt-[0.35em] min-h-0 flex-1 overflow-hidden px-[0.95em] pb-[0.8em] font-mono text-[0.8em] leading-[1.55] break-words whitespace-pre-wrap text-muted">
             {note.preview || 'Пустая заметка'}
           </div>
         ) : note.excerpt ? (
-          <p className="line-clamp-3 px-3.5 pt-1 pb-3 text-[11.5px] leading-[1.5] break-words text-muted">
+          <p className="line-clamp-3 px-[0.95em] pt-[0.25em] pb-[0.8em] text-[0.85em] leading-[1.5] break-words text-muted">
             {note.excerpt}
           </p>
         ) : (
@@ -1427,25 +1433,26 @@ export function GraphView({
       onPointerDown={onBackgroundPointerDown}
       onContextMenu={onBackgroundContextMenu}
     >
-      <div
-        className="absolute top-0 left-0 origin-top-left"
-        style={{
-          transform: `translate(${viewport.panX}px, ${viewport.panY}px) scale(${viewport.zoom})`,
-        }}
-      >
+      <div className="absolute inset-0">
         {/* Группы под карточками */}
         {groups.map((group) => {
           const color = paletteColor(group.color);
           const isSelectedGroup = selectedGroupId === group.id;
+          const zoom = viewport.zoom;
+          const gx = group.x * zoom + viewport.panX;
+          const gy = group.y * zoom + viewport.panY;
+          const gw = group.width * zoom;
+          const gh = group.height * zoom;
+          const labelSize = Math.max(9, Math.min(14, 11 * zoom));
           return (
             <div key={`group-box-${group.id}`}>
               <div
                 className="absolute rounded-2xl border-2"
                 style={{
-                  left: group.x,
-                  top: group.y,
-                  width: group.width,
-                  height: group.height,
+                  left: gx,
+                  top: gy,
+                  width: gw,
+                  height: gh,
                   borderColor: color ? withAlpha(color.hex, 0.6) : 'var(--line)',
                   backgroundColor: color ? withAlpha(color.hex, 0.07) : 'var(--group-bg)',
                   boxShadow: isSelectedGroup ? '0 0 0 2px var(--accent)' : undefined,
@@ -1469,10 +1476,12 @@ export function GraphView({
               />
               <div
                 data-no-drag
-                className="absolute z-[6] flex cursor-grab items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
+                className="absolute z-[6] flex cursor-grab items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium whitespace-nowrap select-none"
                 style={{
-                  left: group.x + 14,
-                  top: group.y - 11,
+                  left: gx + 12,
+                  top: gy - 11,
+                  fontSize: `${labelSize}px`,
+                  lineHeight: 1.4,
                   borderColor: color ? withAlpha(color.hex, 0.7) : 'var(--line)',
                   backgroundColor: 'var(--panel)',
                   color: color ? color.hex : 'var(--muted)',
@@ -1499,7 +1508,7 @@ export function GraphView({
                   onPointerDown={(event) => startGroupResize(event, group)}
                   title="Изменить размер группы"
                   className="absolute z-[6] flex size-5 cursor-nwse-resize items-end justify-end p-1.5"
-                  style={{ left: group.x + group.width - 20, top: group.y + group.height - 20 }}
+                  style={{ left: gx + gw - 20, top: gy + gh - 20 }}
                 >
                   <span className="block size-2.5 rounded-br-[3px] border-r-2 border-b-2 border-accent" />
                 </div>
@@ -1508,11 +1517,9 @@ export function GraphView({
           );
         })}
 
-        {/* Рёбра */}
+        {/* Рёбра (координаты сразу экранные) */}
         <svg
-          className="pointer-events-none absolute top-0 left-0 overflow-visible"
-          width={1}
-          height={1}
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-hidden"
           aria-hidden
         >
           {layout.parentEdges.map((edge) => {
@@ -1521,10 +1528,11 @@ export function GraphView({
             if (!from || !to) {
               return null;
             }
-            const sx = from.x + from.width;
-            const sy = from.y + from.height / 2;
-            const ex = to.x;
-            const ey = to.y + to.height / 2;
+            const zoom = viewport.zoom;
+            const sx = (from.x + from.width) * zoom + viewport.panX;
+            const sy = (from.y + from.height / 2) * zoom + viewport.panY;
+            const ex = to.x * zoom + viewport.panX;
+            const ey = (to.y + to.height / 2) * zoom + viewport.panY;
             const bend = Math.max(36, Math.abs(ex - sx) * 0.5);
             return (
               <path
@@ -1533,7 +1541,6 @@ export function GraphView({
                 fill="none"
                 stroke="var(--edge)"
                 strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
               />
             );
           })}
@@ -1543,18 +1550,22 @@ export function GraphView({
             if (!from || !to) {
               return null;
             }
+            const zoom = viewport.zoom;
             const anchors = linkAnchorPoints(from, to);
-            const midX = (anchors.start.x + anchors.end.x) / 2;
+            const startX = anchors.start.x * zoom + viewport.panX;
+            const startY = anchors.start.y * zoom + viewport.panY;
+            const endX = anchors.end.x * zoom + viewport.panX;
+            const endY = anchors.end.y * zoom + viewport.panY;
+            const midX = (startX + endX) / 2;
             return (
               <path
                 key={`l-${link.key}`}
-                d={`M ${anchors.start.x} ${anchors.start.y} C ${midX} ${anchors.start.y}, ${midX} ${anchors.end.y}, ${anchors.end.x} ${anchors.end.y}`}
+                d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
                 fill="none"
                 stroke="var(--accent)"
                 strokeOpacity={0.65}
                 strokeWidth={1.5}
                 strokeDasharray="5 5"
-                vectorEffect="non-scaling-stroke"
               />
             );
           })}
