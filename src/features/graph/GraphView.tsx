@@ -256,13 +256,13 @@ export function GraphView({
   const [viewport, setViewport] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
-  const [marquee, setMarquee] = useState<LayoutRect | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [moveNotePath, setMoveNotePath] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const marqueeRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef(viewport);
   const selectionRef = useRef(selection);
   const notesRef = useRef<NoteSummary[]>([]);
@@ -650,6 +650,23 @@ export function GraphView({
       const startWorld = screenToWorld(viewportRef.current, startScreen.x, startScreen.y);
       let moved = false;
       let currentRect: LayoutRect | null = null;
+      // Рамку выделения двигаем напрямую через DOM (без ре-рендера графа на каждый пиксель):
+      // это заметно плавнее и не вызывает артефактов перерисовки WebKit при масштабировании.
+      const showMarquee = (world: LayoutRect | null) => {
+        const node = marqueeRef.current;
+        if (!node) {
+          return;
+        }
+        if (!world) {
+          node.style.display = 'none';
+          return;
+        }
+        node.style.display = 'block';
+        node.style.left = `${world.x}px`;
+        node.style.top = `${world.y}px`;
+        node.style.width = `${world.width}px`;
+        node.style.height = `${world.height}px`;
+      };
       beginPointerSession(
         (moveEvent) => {
           const sx = moveEvent.clientX - rect.left;
@@ -660,10 +677,10 @@ export function GraphView({
           moved = true;
           const world = screenToWorld(viewportRef.current, sx, sy);
           currentRect = normalizeRect(startWorld, world);
-          setMarquee(currentRect);
+          showMarquee(currentRect);
         },
         () => {
-          setMarquee(null);
+          showMarquee(null);
           if (moved && currentRect) {
             const base = additive ? new Set(selectionRef.current) : new Set<string>();
             for (const [path, card] of layoutRef.current.cards) {
@@ -1320,7 +1337,7 @@ export function GraphView({
           }
           setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
         }}
-        className="absolute flex cursor-default flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 text-left shadow-lg shadow-black/15 backdrop-blur-sm select-none"
+        className="absolute flex cursor-default flex-col overflow-hidden rounded-2xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
         <div className="flex items-start justify-between gap-1.5 px-3.5 pt-3">
           <h3 className="line-clamp-2 min-w-0 flex-1 text-[13.5px] leading-snug font-semibold break-words text-ink">
@@ -1545,17 +1562,11 @@ export function GraphView({
 
         {layout.order.map((path) => renderCard(path))}
 
-        {marquee && (
-          <div
-            className="pointer-events-none absolute z-20 rounded-sm border border-accent bg-accent-soft"
-            style={{
-              left: marquee.x,
-              top: marquee.y,
-              width: marquee.width,
-              height: marquee.height,
-            }}
-          />
-        )}
+        <div
+          ref={marqueeRef}
+          className="pointer-events-none absolute z-20 rounded-sm border border-accent bg-accent-soft"
+          style={{ display: 'none' }}
+        />
       </div>
 
       {isEmpty && (
