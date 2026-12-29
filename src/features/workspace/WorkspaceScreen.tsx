@@ -1,35 +1,56 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { FilePlus, FolderOpen, GitBranch, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Command,
+  FilePlus,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  LayoutGrid,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react';
 
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
 import { PromptDialog, type PromptRequest } from '../../components/PromptDialog';
 import { ThemeToggle } from '../../components/ThemeToggle';
+import { GraphView, type GraphHandle } from '../graph/GraphView';
 import { api } from '../../lib/api';
 import { errorMessage } from '../../lib/format';
-import { orderNotesForDisplay } from '../../lib/noteTree';
-import type { NoteDocument, NoteSummary, RecentVault, SpaceInfo, VaultInfo } from '../../lib/types';
+import { flushAllEditors } from '../../lib/saveFlush';
+import type {
+  FavoriteNoteInfo,
+  RecentVault,
+  SpaceInfo,
+  TabState,
+  VaultInfo,
+} from '../../lib/types';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { NoteEditor } from './NoteEditor';
 import { TrashDialog } from './TrashDialog';
 import { VaultSwitcher } from './VaultSwitcher';
 
-type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+function newTabId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
-const SAVE_LABELS: Record<SaveState, string> = {
-  idle: '',
-  dirty: 'Есть изменения',
-  saving: 'Сохранение…',
-  saved: 'Сохранено',
-  error: 'Ошибка сохранения',
-};
+function noteTitleFromPath(path: string | null): string {
+  if (!path) {
+    return 'Заметка';
+  }
+  return path.replace(/\.md$/i, '');
+}
 
-const SAVE_CLASSES: Record<SaveState, string> = {
-  idle: 'text-muted',
-  dirty: 'text-muted',
-  saving: 'text-muted',
-  saved: 'text-accent',
-  error: 'text-red-400',
-};
-
-const AUTOSAVE_DELAY_MS = 700;
+interface TabMenuState {
+  x: number;
+  y: number;
+  tabId: string;
+}
 
 interface WorkspaceScreenProps {
   vault: VaultInfo;
@@ -38,23 +59,7 @@ interface WorkspaceScreenProps {
   onSwitchVault: (path: string) => Promise<void>;
 }
 
-/** Заметки, входящие в поддерево указанной (включая её саму). */
-function collectSubtree(notes: NoteSummary[], rootPath: string): Set<string> {
-  const result = new Set<string>([rootPath]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const note of notes) {
-      if (note.parent !== null && result.has(note.parent) && !result.has(note.path)) {
-        result.add(note.path);
-        changed = true;
-      }
-    }
-  }
-  return result;
-}
-
-/** Основной экран этапа 1: пространства, заметки, редактор, корзина. */
+/** Рабочее пространство: сайдбар, вкладки, граф и редактор заметок. */
 export function WorkspaceScreen({
   vault,
   recent,
@@ -62,35 +67,24 @@ export function WorkspaceScreen({
   onSwitchVault,
 }: WorkspaceScreenProps) {
   const [spaces, setSpaces] = useState<SpaceInfo[]>([]);
-  const [activeSpaceId, setActiveSpaceId] = useState<string | null>(null);
-  // Заметки хранятся вместе с id пространства: при переключении старое не мелькает.
-  const [notesData, setNotesData] = useState<{ spaceId: string; items: NoteSummary[] } | null>(
-    null,
-  );
-  const [activeNote, setActiveNote] = useState<NoteDocument | null>(null);
-  const [content, setContent] = useState('');
-  const [titleDraft, setTitleDraft] = useState('');
-  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [favorites, setFavorites] = useState<FavoriteNoteInfo[]>([]);
+  const [tabs, setTabs] = useState<TabState[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
 
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Состояние координатора сохранения живёт в refs, чтобы таймеры и асинхронные
-  // обработчики всегда видели актуальные значения.
-  const contentRef = useRef('');
-  const baseHashRef = useRef<string | null>(null);
-  const activeNoteRef = useRef<NoteDocument | null>(null);
-  const activeSpaceRef = useRef<string | null>(null);
-  const dirtyRef = useRef(false);
-  const savingRef = useRef(false);
-  const inFlightRef = useRef<Promise<void> | null>(null);
-  const saveTimerRef = useRef<number | null>(null);
+  const tabsRef = useRef<TabState[]>([]);
+  const activeTabIdRef = useRef<string | null>(null);
+  const didInitRef = useRef(false);
+  const graphRef = useRef<GraphHandle | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const skipRenameRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -104,201 +98,191 @@ export function WorkspaceScreen({
     setDataVersion((version) => version + 1);
   }, []);
 
-  // ───────────── Сохранение и загрузка заметки ─────────────
-
-  const flushSave = useCallback(async (): Promise<void> => {
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = null;
-    }
-    let failed = false;
-    for (;;) {
-      if (savingRef.current && inFlightRef.current) {
-        await inFlightRef.current;
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
       }
-      if (!dirtyRef.current || failed) {
-        break;
-      }
-      const doc = activeNoteRef.current;
-      const spaceId = activeSpaceRef.current;
-      if (!doc || !spaceId) {
-        break;
-      }
-      const text = contentRef.current;
-      const base = baseHashRef.current;
-      dirtyRef.current = false;
-      savingRef.current = true;
-      setSaveState('saving');
+    },
+    [],
+  );
 
-      const run = (async () => {
-        try {
-          const result = await api.saveNote(spaceId, doc.path, text, base);
-          if (activeNoteRef.current === doc) {
-            baseHashRef.current = result.baseHash;
-            if (contentRef.current !== text) {
-              dirtyRef.current = true;
-            }
-            setSaveState(dirtyRef.current ? 'dirty' : 'saved');
-          }
-          if (result.conflictPath) {
-            showToast(
-              `Файл изменился на диске. Сохранена конфликтная копия: ${result.conflictPath}`,
-            );
-          }
-          bumpData();
-        } catch (caught) {
-          if (activeNoteRef.current === doc) {
-            dirtyRef.current = true;
-            setSaveState('error');
-          }
-          failed = true;
-          showToast(`Не удалось сохранить «${doc.title}»: ${errorMessage(caught)}`);
-        } finally {
-          savingRef.current = false;
-        }
-      })();
-      inFlightRef.current = run;
-      await run;
-    }
-  }, [bumpData, showToast]);
+  // ───────────── Вкладки и состояние интерфейса ─────────────
 
-  const openNote = useCallback(
-    async (spaceId: string, path: string) => {
+  const persistTabs = useCallback(
+    async (nextTabs: TabState[], nextActiveId: string | null) => {
+      tabsRef.current = nextTabs;
+      activeTabIdRef.current = nextActiveId;
+      setTabs(nextTabs);
+      setActiveTabId(nextActiveId);
+      const active = nextTabs.find((tab) => tab.id === nextActiveId) ?? null;
       try {
-        const doc = await api.getNote(spaceId, path);
-        activeNoteRef.current = doc;
-        activeSpaceRef.current = spaceId;
-        baseHashRef.current = doc.baseHash;
-        contentRef.current = doc.content;
-        dirtyRef.current = false;
-        setActiveNote(doc);
-        setContent(doc.content);
-        setTitleDraft(doc.title);
-        setSaveState('idle');
-        void api.setUiState({ activeSpaceId: spaceId, activeNotePath: doc.path }).catch(() => {});
+        const sanitized = await api.setUiState({
+          activeSpaceId: active?.spaceId ?? null,
+          activeNotePath: active?.kind === 'note' ? active.notePath : null,
+          tabs: nextTabs,
+          activeTabId: nextActiveId,
+        });
+        tabsRef.current = sanitized.tabs;
+        activeTabIdRef.current = sanitized.activeTabId;
+        setTabs(sanitized.tabs);
+        setActiveTabId(sanitized.activeTabId);
       } catch (caught) {
         showToast(errorMessage(caught));
-        bumpData();
       }
     },
-    [bumpData, showToast],
+    [showToast],
   );
 
-  const selectNote = useCallback(
-    async (spaceId: string, path: string) => {
-      if (activeNoteRef.current?.path === path && activeSpaceRef.current === spaceId) {
-        return;
-      }
-      await flushSave();
-      if (dirtyRef.current) {
-        return;
-      }
-      await openNote(spaceId, path);
-    },
-    [flushSave, openNote],
-  );
-
-  const selectSpace = useCallback(
+  const openSpaceTab = useCallback(
     async (spaceId: string) => {
-      if (spaceId === activeSpaceRef.current) {
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === 'space' && tab.spaceId === spaceId,
+      );
+      if (existing) {
+        await persistTabs(tabsRef.current, existing.id);
         return;
       }
-      await flushSave();
-      if (dirtyRef.current) {
-        return;
-      }
-      activeNoteRef.current = null;
-      baseHashRef.current = null;
-      contentRef.current = '';
-      dirtyRef.current = false;
-      setActiveNote(null);
-      setContent('');
-      setTitleDraft('');
-      setSaveState('idle');
-      setActiveSpaceId(spaceId);
-      activeSpaceRef.current = spaceId;
-      void api.setUiState({ activeSpaceId: spaceId, activeNotePath: null }).catch(() => {});
+      const tab: TabState = { id: newTabId(), kind: 'space', spaceId, notePath: null };
+      await persistTabs([...tabsRef.current, tab], tab.id);
     },
-    [flushSave],
+    [persistTabs],
   );
 
-  const handleContentChange = (value: string) => {
-    contentRef.current = value;
-    setContent(value);
-    dirtyRef.current = true;
-    setSaveState('dirty');
-    if (saveTimerRef.current !== null) {
-      window.clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = window.setTimeout(() => {
-      saveTimerRef.current = null;
-      void flushSave();
-    }, AUTOSAVE_DELAY_MS);
-  };
-
-  const commitRename = useCallback(async () => {
-    const doc = activeNoteRef.current;
-    const spaceId = activeSpaceRef.current;
-    if (!doc || !spaceId) {
-      return;
-    }
-    const desired = titleDraft.trim();
-    if (!desired || desired === doc.title) {
-      setTitleDraft(doc.title);
-      return;
-    }
-    await flushSave();
-    if (dirtyRef.current) {
-      setTitleDraft(doc.title);
-      showToast('Не удалось сохранить заметку — переименование отменено');
-      return;
-    }
-    try {
-      const result = await api.renameNote(spaceId, doc.path, desired);
-      if (activeNoteRef.current?.path === doc.path) {
-        activeNoteRef.current = result.note;
-        baseHashRef.current = result.note.baseHash;
-        contentRef.current = result.note.content;
-        dirtyRef.current = false;
-        setActiveNote(result.note);
-        setContent(result.note.content);
-        setTitleDraft(result.note.title);
-        setSaveState('idle');
-        if (result.note.path !== doc.path) {
-          void api
-            .setUiState({ activeSpaceId: spaceId, activeNotePath: result.note.path })
-            .catch(() => {});
-        }
+  const openNoteTab = useCallback(
+    async (spaceId: string, path: string) => {
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === 'note' && tab.spaceId === spaceId && tab.notePath === path,
+      );
+      if (existing) {
+        await persistTabs(tabsRef.current, existing.id);
+        return;
       }
-      if (result.updatedLinks > 0) {
-        showToast(`Ссылки на заметку обновлены: ${result.updatedLinks}`);
-      }
-      bumpData();
-    } catch (caught) {
-      showToast(errorMessage(caught));
-      setTitleDraft(doc.title);
-    }
-  }, [bumpData, flushSave, showToast, titleDraft]);
+      const tab: TabState = {
+        id: newTabId(),
+        kind: 'note',
+        spaceId,
+        notePath: path,
+      };
+      await persistTabs([...tabsRef.current, tab], tab.id);
+    },
+    [persistTabs],
+  );
 
-  // ───────────── Загрузка данных и реакция на внешние изменения ─────────────
+  const closeTab = useCallback(
+    async (tabId: string) => {
+      await flushAllEditors();
+      const current = tabsRef.current;
+      const index = current.findIndex((tab) => tab.id === tabId);
+      if (index === -1) {
+        return;
+      }
+      const nextTabs = current.filter((tab) => tab.id !== tabId);
+      let nextActive = activeTabIdRef.current;
+      if (nextActive === tabId) {
+        const neighbor = nextTabs[Math.min(index, nextTabs.length - 1)] ?? null;
+        nextActive = neighbor?.id ?? null;
+      }
+      await persistTabs(nextTabs, nextActive);
+    },
+    [persistTabs],
+  );
+
+  const closeOtherTabs = useCallback(
+    async (tabId: string) => {
+      await flushAllEditors();
+      const keep = tabsRef.current.filter((tab) => tab.id === tabId);
+      await persistTabs(keep, keep[0]?.id ?? null);
+    },
+    [persistTabs],
+  );
+
+  const closeTabsToRight = useCallback(
+    async (tabId: string) => {
+      await flushAllEditors();
+      const current = tabsRef.current;
+      const index = current.findIndex((tab) => tab.id === tabId);
+      if (index === -1) {
+        return;
+      }
+      const nextTabs = current.slice(0, index + 1);
+      const nextActive = nextTabs.some((tab) => tab.id === activeTabIdRef.current)
+        ? activeTabIdRef.current
+        : tabId;
+      await persistTabs(nextTabs, nextActive);
+    },
+    [persistTabs],
+  );
+
+  const moveTab = useCallback(
+    (fromId: string, toId: string) => {
+      if (fromId === toId) {
+        return;
+      }
+      const current = [...tabsRef.current];
+      const fromIndex = current.findIndex((tab) => tab.id === fromId);
+      const toIndex = current.findIndex((tab) => tab.id === toId);
+      if (fromIndex === -1 || toIndex === -1) {
+        return;
+      }
+      const [moved] = current.splice(fromIndex, 1);
+      current.splice(toIndex, 0, moved);
+      void persistTabs(current, activeTabIdRef.current);
+    },
+    [persistTabs],
+  );
+
+  const handleNoteRenamed = useCallback(
+    (tabId: string, newPath: string) => {
+      const next = tabsRef.current.map((tab) =>
+        tab.id === tabId ? { ...tab, notePath: newPath } : tab,
+      );
+      void persistTabs(next, activeTabIdRef.current);
+    },
+    [persistTabs],
+  );
+
+  // ───────────── Начальная загрузка ─────────────
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const [spaceList, ui] = await Promise.all([api.listSpaces(), api.getUiState()]);
+        const [spaceList, favList, rawUi] = await Promise.all([
+          api.listSpaces(),
+          api.listFavorites(),
+          api.getUiState(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        let state = await api.setUiState(rawUi);
+        if (state.tabs.length === 0 && spaceList.length > 0) {
+          const preferred =
+            spaceList.find((space) => space.id === rawUi.activeSpaceId) ?? spaceList[0];
+          const tab: TabState = {
+            id: newTabId(),
+            kind: 'space',
+            spaceId: preferred.id,
+            notePath: null,
+          };
+          state = await api.setUiState({
+            activeSpaceId: preferred.id,
+            activeNotePath: null,
+            tabs: [tab],
+            activeTabId: tab.id,
+          });
+        }
         if (cancelled) {
           return;
         }
         setSpaces(spaceList);
-        setActiveSpaceId((current) => {
-          if (current && spaceList.some((space) => space.id === current)) {
-            return current;
-          }
-          const preferred =
-            spaceList.find((space) => space.id === ui.activeSpaceId) ?? spaceList[0];
-          return preferred ? preferred.id : null;
-        });
+        setFavorites(favList);
+        tabsRef.current = state.tabs;
+        activeTabIdRef.current = state.activeTabId;
+        setTabs(state.tabs);
+        setActiveTabId(state.activeTabId);
+        didInitRef.current = true;
       } catch (caught) {
         if (!cancelled) {
           showToast(errorMessage(caught));
@@ -308,118 +292,65 @@ export function WorkspaceScreen({
     return () => {
       cancelled = true;
     };
-  }, [dataVersion, refreshToken, showToast]);
+  }, [showToast]);
 
+  // Счётчики пространств и избранное обновляются после любых изменений.
   useEffect(() => {
-    activeSpaceRef.current = activeSpaceId;
-    if (!activeSpaceId) {
+    if (!didInitRef.current) {
       return undefined;
     }
     let cancelled = false;
-    api
-      .listNotes(activeSpaceId)
-      .then((list) => {
+    Promise.all([api.listSpaces(), api.listFavorites()])
+      .then(([spaceList, favList]) => {
         if (!cancelled) {
-          setNotesData({ spaceId: activeSpaceId, items: list });
+          setSpaces(spaceList);
+          setFavorites(favList);
         }
       })
-      .catch((caught) => {
-        if (!cancelled) {
-          showToast(errorMessage(caught));
-        }
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [activeSpaceId, dataVersion, refreshToken, showToast]);
+  }, [dataVersion]);
 
-  // Внешнее изменение файлов: обновляем открытую заметку, если в ней нет правок.
+  // Внешние изменения файлов: обновляем списки и закрываем вкладки исчезнувших заметок.
   useEffect(() => {
-    if (refreshToken === 0) {
-      return undefined;
-    }
-    const doc = activeNoteRef.current;
-    const spaceId = activeSpaceRef.current;
-    if (!doc || !spaceId || dirtyRef.current) {
+    if (refreshToken === 0 || !didInitRef.current) {
       return undefined;
     }
     let cancelled = false;
-    api
-      .getNote(spaceId, doc.path)
-      .then((fresh) => {
-        if (cancelled || activeNoteRef.current !== doc || dirtyRef.current) {
+    (async () => {
+      try {
+        const [spaceList, favList, ui] = await Promise.all([
+          api.listSpaces(),
+          api.listFavorites(),
+          api.getUiState(),
+        ]);
+        const sanitized = await api.setUiState(ui);
+        if (cancelled) {
           return;
         }
-        activeNoteRef.current = fresh;
-        baseHashRef.current = fresh.baseHash;
-        contentRef.current = fresh.content;
-        setActiveNote(fresh);
-        setContent(fresh.content);
-      })
-      .catch((caught) => {
+        setSpaces(spaceList);
+        setFavorites(favList);
         if (
-          !cancelled &&
-          activeNoteRef.current === doc &&
-          errorMessage(caught).includes('не найдено')
+          JSON.stringify(sanitized.tabs) !== JSON.stringify(tabsRef.current) ||
+          sanitized.activeTabId !== activeTabIdRef.current
         ) {
-          activeNoteRef.current = null;
-          baseHashRef.current = null;
-          contentRef.current = '';
-          dirtyRef.current = false;
-          setActiveNote(null);
-          setContent('');
-          setTitleDraft('');
-          setSaveState('idle');
+          tabsRef.current = sanitized.tabs;
+          activeTabIdRef.current = sanitized.activeTabId;
+          setTabs(sanitized.tabs);
+          setActiveTabId(sanitized.activeTabId);
         }
-      });
+      } catch {
+        // не критично: следующее событие или действие повторит попытку
+      }
+    })();
     return () => {
       cancelled = true;
     };
   }, [refreshToken]);
 
-  // Сохранение при потере фокуса окном; очистка таймеров при размонтировании.
-  useEffect(() => {
-    const onBlur = () => {
-      void flushSave();
-    };
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('blur', onBlur);
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, [flushSave]);
-
-  // ───────────── Действия пользователя ─────────────
-
-  const activeSpace = useMemo(
-    () => spaces.find((space) => space.id === activeSpaceId) ?? null,
-    [spaces, activeSpaceId],
-  );
-  const notes = useMemo(
-    () => (notesData && notesData.spaceId === activeSpaceId ? notesData.items : []),
-    [notesData, activeSpaceId],
-  );
-  const orderedNotes = useMemo(() => orderNotesForDisplay(notes), [notes]);
-  const totalNotes = useMemo(
-    () => spaces.reduce((sum, space) => sum + space.noteCount, 0),
-    [spaces],
-  );
-
-  const clearActiveNote = () => {
-    activeNoteRef.current = null;
-    baseHashRef.current = null;
-    contentRef.current = '';
-    dirtyRef.current = false;
-    setActiveNote(null);
-    setContent('');
-    setTitleDraft('');
-    setSaveState('idle');
-  };
+  // ───────────── Действия с пространствами ─────────────
 
   const openCreateSpace = () => {
     setPrompt({
@@ -428,7 +359,7 @@ export function WorkspaceScreen({
       submitLabel: 'Создать',
       onSubmit: async (name) => {
         const created = await api.createSpace(name);
-        await selectSpace(created.id);
+        await openSpaceTab(created.id);
         bumpData();
       },
     });
@@ -451,93 +382,182 @@ export function WorkspaceScreen({
     setConfirm({
       title: 'Удалить пространство?',
       message: `Пространство «${space.name}» вместе со всеми заметками и вложениями будет перемещено в корзину. Его можно будет восстановить.`,
+      confirmLabel: 'Удалить',
       onConfirm: async () => {
-        await flushSave();
-        if (dirtyRef.current) {
-          throw new Error('Не удалось сохранить текущую заметку — удаление отменено');
-        }
+        await flushAllEditors();
         await api.deleteSpace(space.id);
-        if (activeSpaceRef.current === space.id) {
-          clearActiveNote();
-          const next = spaces.find((item) => item.id !== space.id) ?? null;
-          activeSpaceRef.current = next?.id ?? null;
-          setActiveSpaceId(next?.id ?? null);
-          void api
-            .setUiState({ activeSpaceId: next?.id ?? null, activeNotePath: null })
-            .catch(() => {});
+        const remainingTabs = tabsRef.current.filter((tab) => tab.spaceId !== space.id);
+        const remainingSpaces = spaces.filter((item) => item.id !== space.id);
+        if (remainingTabs.length === 0 && remainingSpaces.length > 0) {
+          const tab: TabState = {
+            id: newTabId(),
+            kind: 'space',
+            spaceId: remainingSpaces[0].id,
+            notePath: null,
+          };
+          await persistTabs([tab], tab.id);
+        } else {
+          const active = activeTabIdRef.current;
+          const nextActive = remainingTabs.some((tab) => tab.id === active)
+            ? active
+            : (remainingTabs[remainingTabs.length - 1]?.id ?? null);
+          await persistTabs(remainingTabs, nextActive);
         }
         bumpData();
       },
     });
   };
 
-  const openCreateNote = (parent: string | null) => {
-    const spaceId = activeSpaceRef.current;
-    if (!spaceId) {
-      return;
-    }
-    setPrompt({
-      title: parent ? 'Дочерняя заметка' : 'Новая заметка',
-      label: 'Название заметки',
-      initialValue: 'Новая заметка',
-      submitLabel: 'Создать',
-      onSubmit: async (title) => {
-        await flushSave();
-        if (dirtyRef.current) {
-          throw new Error('Не удалось сохранить текущую заметку — создание отменено');
-        }
-        const created = await api.createNote(spaceId, title, parent);
-        bumpData();
-        await openNote(spaceId, created.path);
-      },
-    });
-  };
-
-  const openDeleteNote = (note: NoteSummary) => {
-    const spaceId = activeSpaceRef.current;
-    if (!spaceId) {
-      return;
-    }
-    const subtree = collectSubtree(notes, note.path);
-    const childrenCount = subtree.size - 1;
-    setConfirm({
-      title: 'Удалить заметку?',
-      message:
-        childrenCount > 0
-          ? `Заметка «${note.title}» и ${childrenCount} вложенных заметок будут перемещены в корзину. Их можно будет восстановить.`
-          : `Заметка «${note.title}» будет перемещена в корзину. Её можно будет восстановить.`,
-      onConfirm: async () => {
-        const deletesActive =
-          activeNoteRef.current !== null && subtree.has(activeNoteRef.current.path);
-        if (deletesActive) {
-          await flushSave();
-          if (dirtyRef.current) {
-            throw new Error('Не удалось сохранить заметку — удаление отменено');
-          }
-        }
-        await api.deleteNote(spaceId, note.path);
-        if (deletesActive) {
-          clearActiveNote();
-          void api.setUiState({ activeSpaceId: spaceId, activeNotePath: null }).catch(() => {});
-        }
-        bumpData();
-      },
-    });
-  };
-
-  const handleTitleSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  };
-
-  const handleOpenVault = async (path: string) => {
-    await flushSave();
-    if (dirtyRef.current) {
-      throw new Error('Не удалось сохранить текущую заметку — переключение отменено');
-    }
+  const handleSwitchVault = async (path: string) => {
+    await flushAllEditors();
     await onSwitchVault(path);
+  };
+
+  // ───────────── Горячие клавиши и палитра ─────────────
+
+  const actionsRef = useRef({
+    togglePalette: () => {},
+    newGraphTab: () => {},
+    closeActiveTab: () => {},
+  });
+  useEffect(() => {
+    actionsRef.current = {
+      togglePalette: () => setPaletteOpen((open) => !open),
+      newGraphTab: () => {
+        const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
+        if (active) {
+          void openSpaceTab(active.spaceId);
+        }
+      },
+      closeActiveTab: () => {
+        const id = activeTabIdRef.current;
+        if (id) {
+          void closeTab(id);
+        }
+      },
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (!mod || event.altKey) {
+        return;
+      }
+      if (event.code === 'KeyP') {
+        event.preventDefault();
+        actionsRef.current.togglePalette();
+      } else if (event.code === 'KeyT') {
+        event.preventDefault();
+        actionsRef.current.newGraphTab();
+      } else if (event.code === 'KeyW') {
+        event.preventDefault();
+        actionsRef.current.closeActiveTab();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Закрытие меню вкладки.
+  useEffect(() => {
+    if (!tabMenu) {
+      return undefined;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-tab-menu]')) {
+        return;
+      }
+      setTabMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTabMenu(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [tabMenu]);
+
+  const activeTab = useMemo(
+    () => tabs.find((tab) => tab.id === activeTabId) ?? null,
+    [tabs, activeTabId],
+  );
+  const activeSpace = useMemo(
+    () => spaces.find((space) => space.id === activeTab?.spaceId) ?? null,
+    [spaces, activeTab],
+  );
+
+  const commands: PaletteCommand[] = useMemo(() => {
+    const list: PaletteCommand[] = [];
+    if (activeTab?.kind === 'space') {
+      list.push(
+        {
+          id: 'new-note',
+          title: 'Новая заметка',
+          hint: 'Ctrl+N',
+          run: () => graphRef.current?.createNote(null),
+        },
+        {
+          id: 'new-child',
+          title: 'Дочерняя заметка',
+          hint: 'Ctrl+Shift+N',
+          run: () => graphRef.current?.createChild(),
+        },
+        {
+          id: 'group',
+          title: 'Сгруппировать выбранные карточки',
+          hint: 'Ctrl+G',
+          run: () => graphRef.current?.groupSelected(),
+        },
+        {
+          id: 'open-selected',
+          title: 'Открыть выбранную заметку',
+          hint: 'Enter',
+          run: () => graphRef.current?.openSelected(),
+        },
+        {
+          id: 'auto-layout',
+          title: 'Авто-раскладка графа',
+          run: () => graphRef.current?.autoLayout(),
+        },
+        {
+          id: 'fit',
+          title: 'Показать весь граф',
+          run: () => graphRef.current?.fitView(),
+        },
+      );
+    }
+    if (activeTab) {
+      list.push(
+        {
+          id: 'new-graph-tab',
+          title: 'Новая вкладка графа',
+          hint: 'Ctrl+T',
+          run: () => void openSpaceTab(activeTab.spaceId),
+        },
+        {
+          id: 'close-tab',
+          title: 'Закрыть вкладку',
+          hint: 'Ctrl+W',
+          run: () => void closeTab(activeTab.id),
+        },
+      );
+    }
+    list.push({ id: 'trash', title: 'Открыть корзину', run: () => setTrashOpen(true) });
+    return list;
+  }, [activeTab, openSpaceTab, closeTab]);
+
+  const tabTitle = (tab: TabState) => {
+    if (tab.kind === 'note') {
+      return noteTitleFromPath(tab.notePath);
+    }
+    return spaces.find((space) => space.id === tab.spaceId)?.name ?? 'Граф';
   };
 
   return (
@@ -556,8 +576,27 @@ export function WorkspaceScreen({
             <FolderOpen size={14} className="shrink-0 text-muted" aria-hidden />
             <span className="truncate">{vault.name}</span>
           </button>
+          {activeSpace && (
+            <>
+              <span className="text-muted/50" aria-hidden>
+                /
+              </span>
+              <span className="truncate text-xs text-muted">{activeSpace.name}</span>
+            </>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/40 hover:text-ink"
+          >
+            <Command size={14} aria-hidden />
+            Команды
+            <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
+              Ctrl+P
+            </kbd>
+          </button>
           <button
             type="button"
             onClick={() => setTrashOpen(true)}
@@ -571,7 +610,7 @@ export function WorkspaceScreen({
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* Пространства */}
+        {/* Сайдбар */}
         <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/30">
           <div className="flex items-center justify-between px-4 pt-4 pb-2">
             <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
@@ -595,23 +634,29 @@ export function WorkspaceScreen({
             ) : (
               <ul className="space-y-0.5">
                 {spaces.map((space) => {
-                  const isActive = space.id === activeSpaceId;
+                  const isActive = activeTab?.spaceId === space.id && activeTab.kind === 'space';
+                  const inSpace = activeTab?.spaceId === space.id;
                   return (
                     <li
                       key={space.id}
                       className={`group flex items-center gap-1 rounded-lg pr-1 transition-colors ${
                         isActive
                           ? 'bg-accent-soft text-ink'
-                          : 'text-muted hover:bg-line/30 hover:text-ink'
+                          : inSpace
+                            ? 'bg-line/30 text-ink'
+                            : 'text-muted hover:bg-line/30 hover:text-ink'
                       }`}
                     >
                       <button
                         type="button"
-                        onClick={() => void selectSpace(space.id)}
+                        onClick={() => void openSpaceTab(space.id)}
                         className="min-w-0 flex-1 px-3 py-2 text-left"
                       >
                         <span className="flex items-center justify-between gap-2">
-                          <span className="truncate text-sm font-medium">{space.name}</span>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <LayoutGrid size={13} className="shrink-0 text-muted" aria-hidden />
+                            <span className="truncate text-sm font-medium">{space.name}</span>
+                          </span>
                           <span className="shrink-0 font-mono text-[10px] text-muted">
                             {space.noteCount}
                           </span>
@@ -641,175 +686,207 @@ export function WorkspaceScreen({
               </ul>
             )}
           </div>
-          <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
-            {spaces.length} пр. · {totalNotes} зам.
-          </div>
-        </aside>
 
-        {/* Заметки активного пространства */}
-        <section className="flex w-72 shrink-0 flex-col border-r border-line bg-panel/15">
-          <div className="flex items-center justify-between px-4 pt-4 pb-2">
-            <h2 className="truncate text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
-              {activeSpace ? activeSpace.name : 'Заметки'}
+          <div className="flex items-center gap-1.5 border-t border-line px-4 pt-3 pb-2">
+            <Star size={12} className="text-muted" aria-hidden />
+            <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
+              Избранное
             </h2>
-            {activeSpace && (
-              <button
-                type="button"
-                onClick={() => openCreateNote(null)}
-                title="Новая заметка"
-                aria-label="Новая заметка"
-                className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
-              >
-                <FilePlus size={15} aria-hidden />
-              </button>
-            )}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-            {!activeSpace ? (
-              <p className="px-2 py-3 text-xs leading-relaxed text-muted">
-                Выберите или создайте пространство слева.
+          <div className="max-h-56 min-h-0 overflow-y-auto px-2 pb-3">
+            {favorites.length === 0 ? (
+              <p className="px-2 pb-1 text-[11px] leading-relaxed text-muted">
+                Отмечайте заметки звёздочкой на графе или в редакторе.
               </p>
-            ) : notes.length === 0 ? (
-              <div className="px-2 py-4">
-                <p className="text-xs leading-relaxed text-muted">
-                  В этом пространстве пока нет заметок.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openCreateNote(null)}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                >
-                  <Plus size={13} aria-hidden />
-                  Создать первую
-                </button>
-              </div>
             ) : (
               <ul className="space-y-0.5">
-                {orderedNotes.map(({ note, depth }) => {
-                  const isActive =
-                    activeNote?.path === note.path && activeSpaceId === activeSpace.id;
-                  return (
-                    <li
-                      key={note.path}
-                      className={`group flex items-center gap-0.5 rounded-lg pr-1 transition-colors ${
-                        isActive
-                          ? 'bg-accent-soft text-ink'
-                          : 'text-muted hover:bg-line/30 hover:text-ink'
-                      }`}
-                      style={{ paddingLeft: 6 + depth * 14 }}
+                {favorites.map((favorite) => (
+                  <li key={`${favorite.spaceId}:${favorite.path}`}>
+                    <button
+                      type="button"
+                      onClick={() => void openNoteTab(favorite.spaceId, favorite.path)}
+                      className="w-full rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-line/30"
                     >
-                      <button
-                        type="button"
-                        onClick={() => void selectNote(activeSpace.id, note.path)}
-                        className="min-w-0 flex-1 py-2 pr-1 text-left"
-                      >
-                        <span className="block truncate text-sm font-medium">{note.title}</span>
-                        {note.excerpt && (
-                          <span className="mt-0.5 line-clamp-1 block text-[11px] text-muted">
-                            {note.excerpt}
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openCreateNote(note.path)}
-                        title="Создать дочернюю заметку"
-                        aria-label={`Создать дочернюю заметку к «${note.title}»`}
-                        className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Plus size={13} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDeleteNote(note)}
-                        title="Удалить в корзину"
-                        aria-label={`Удалить заметку «${note.title}» в корзину`}
-                        className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-red-300 group-hover:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
-                    </li>
-                  );
-                })}
+                      <span className="block truncate text-xs text-ink">{favorite.title}</span>
+                      <span className="block truncate text-[10px] text-muted">
+                        {favorite.spaceName}
+                      </span>
+                    </button>
+                  </li>
+                ))}
               </ul>
             )}
           </div>
-        </section>
 
-        {/* Редактор */}
-        <main className="flex min-w-0 flex-1 flex-col">
-          {activeNote ? (
-            <>
-              <div className="flex shrink-0 items-center gap-4 border-b border-line px-6 py-3">
-                <form onSubmit={handleTitleSubmit} className="min-w-0 flex-1">
-                  <input
-                    value={titleDraft}
-                    onChange={(event) => setTitleDraft(event.target.value)}
-                    onBlur={() => {
-                      if (skipRenameRef.current) {
-                        skipRenameRef.current = false;
-                        return;
-                      }
-                      void commitRename();
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                      } else if (event.key === 'Escape') {
-                        skipRenameRef.current = true;
-                        setTitleDraft(activeNote.title);
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    aria-label="Заголовок заметки"
-                    spellCheck={false}
-                    className="w-full truncate rounded-lg bg-transparent px-1 py-0.5 text-lg font-semibold tracking-tight outline-none focus:bg-line/25"
-                  />
-                </form>
-                <span
-                  className={`shrink-0 font-mono text-[11px] ${SAVE_CLASSES[saveState]}`}
-                  role="status"
+          <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
+            {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+          </div>
+        </aside>
+
+        {/* Вкладки и содержимое */}
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 items-end gap-0.5 overflow-x-auto border-b border-line bg-panel/20 px-2 pt-1.5">
+            {tabs.map((tab) => {
+              const isActive = tab.id === activeTabId;
+              return (
+                <div
+                  key={tab.id}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData('text/tab-id', tab.id);
+                    event.dataTransfer.effectAllowed = 'move';
+                  }}
+                  onDragOver={(event) => event.preventDefault()}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    const from = event.dataTransfer.getData('text/tab-id');
+                    if (from) {
+                      moveTab(from, tab.id);
+                    }
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setTabMenu({ x: event.clientX, y: event.clientY, tabId: tab.id });
+                  }}
+                  className={`group flex shrink-0 items-center gap-1.5 rounded-t-lg border-x border-t px-2.5 py-1.5 text-xs transition-colors ${
+                    isActive
+                      ? 'border-line bg-canvas text-ink'
+                      : 'border-transparent text-muted hover:bg-line/30 hover:text-ink'
+                  }`}
                 >
-                  {SAVE_LABELS[saveState]}
-                </span>
-              </div>
-              <textarea
-                value={content}
-                onChange={(event) => handleContentChange(event.target.value)}
-                placeholder="Пишите заметку в Markdown…"
-                spellCheck={false}
-                aria-label="Текст заметки"
-                className="min-h-0 flex-1 resize-none bg-transparent px-8 py-6 text-[15px] leading-7 outline-none placeholder:text-muted/60"
+                  <button
+                    type="button"
+                    onClick={() => void persistTabs(tabsRef.current, tab.id)}
+                    className="flex max-w-48 items-center gap-1.5"
+                  >
+                    {tab.kind === 'space' ? (
+                      <LayoutGrid size={12} className="shrink-0 text-muted" aria-hidden />
+                    ) : (
+                      <FileText size={12} className="shrink-0 text-muted" aria-hidden />
+                    )}
+                    <span className="truncate">{tabTitle(tab)}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void closeTab(tab.id)}
+                    title="Закрыть вкладку"
+                    aria-label={`Закрыть вкладку «${tabTitle(tab)}»`}
+                    className="rounded p-0.5 text-muted opacity-50 transition hover:bg-line/60 hover:text-ink group-hover:opacity-100"
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                </div>
+              );
+            })}
+            {activeTab && (
+              <button
+                type="button"
+                onClick={() => void openSpaceTab(activeTab.spaceId)}
+                title="Новая вкладка графа (Ctrl+T)"
+                aria-label="Новая вкладка графа"
+                className="mb-1 ml-1 rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+              >
+                <Plus size={13} aria-hidden />
+              </button>
+            )}
+          </div>
+
+          <main className="relative min-h-0 flex-1 overflow-hidden">
+            {activeTab?.kind === 'space' && (
+              <GraphView
+                key={activeTab.id}
+                spaceId={activeTab.spaceId}
+                revision={dataVersion}
+                refreshToken={refreshToken}
+                handleRef={graphRef}
+                onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
+                onToast={showToast}
+                onChanged={bumpData}
               />
-            </>
-          ) : (
-            <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-              <FilePlus className="text-muted/60" size={26} aria-hidden />
-              <p className="mt-3 text-sm text-muted">
-                {activeSpace
-                  ? 'Выберите заметку слева или создайте новую'
-                  : 'Создайте пространство, чтобы начать'}
-              </p>
-              {activeSpace && (
-                <button
-                  type="button"
-                  onClick={() => openCreateNote(null)}
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
-                >
-                  <Plus size={14} aria-hidden />
-                  Новая заметка
-                </button>
-              )}
-            </div>
-          )}
-        </main>
+            )}
+            {activeTab?.kind === 'note' && activeTab.notePath && (
+              <NoteEditor
+                key={activeTab.id}
+                tabId={activeTab.id}
+                spaceId={activeTab.spaceId}
+                path={activeTab.notePath}
+                refreshToken={refreshToken}
+                onRenamed={(newPath) => handleNoteRenamed(activeTab.id, newPath)}
+                onDeleted={() => void closeTab(activeTab.id)}
+                onOpenGraph={() => void openSpaceTab(activeTab.spaceId)}
+                onToast={showToast}
+                onChanged={bumpData}
+              />
+            )}
+            {!activeTab && (
+              <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <FilePlus className="text-muted/60" size={26} aria-hidden />
+                <p className="mt-3 text-sm text-muted">
+                  {spaces.length === 0
+                    ? 'Создайте пространство слева, чтобы начать'
+                    : 'Нет открытых вкладок'}
+                </p>
+                {spaces.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void openSpaceTab(spaces[0].id)}
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
+                  >
+                    <LayoutGrid size={14} aria-hidden />
+                    Открыть граф
+                  </button>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
       </div>
+
+      {/* Меню вкладки */}
+      {tabMenu && (
+        <div
+          data-tab-menu
+          className="fixed z-[70] w-52 rounded-xl border border-line bg-panel p-1.5 text-ink shadow-2xl"
+          style={{
+            left: Math.max(8, Math.min(tabMenu.x, window.innerWidth - 220)),
+            top: Math.max(8, Math.min(tabMenu.y, window.innerHeight - 170)),
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          {[
+            {
+              label: 'Закрыть',
+              run: () => void closeTab(tabMenu.tabId),
+            },
+            {
+              label: 'Закрыть другие',
+              run: () => void closeOtherTabs(tabMenu.tabId),
+            },
+            {
+              label: 'Закрыть справа',
+              run: () => void closeTabsToRight(tabMenu.tabId),
+            },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                setTabMenu(null);
+                item.run();
+              }}
+              className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-ink transition-colors hover:bg-line/50"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 left-1/2 z-[60] max-w-lg -translate-x-1/2 rounded-xl border border-line bg-panel px-4 py-2.5 text-center text-sm shadow-2xl"
+          className="fixed bottom-5 left-1/2 z-[90] max-w-lg -translate-x-1/2 rounded-xl border border-line bg-panel px-4 py-2.5 text-center text-sm shadow-2xl"
         >
           {toast}
         </div>
@@ -829,9 +906,10 @@ export function WorkspaceScreen({
           current={vault}
           recent={recent}
           onClose={() => setSwitcherOpen(false)}
-          onOpen={handleOpenVault}
+          onOpen={handleSwitchVault}
         />
       )}
+      {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
     </div>
   );
 }

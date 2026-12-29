@@ -1,7 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import type {
+  CardPosition,
   DeleteResult,
+  FavoriteNoteInfo,
+  GroupMeta,
+  LinkInfo,
   NoteDocument,
   NoteSummary,
   RenameResult,
@@ -41,6 +45,55 @@ export const api = {
     invoke<RenameResult>('rename_note', { spaceId, path, newTitle }),
   deleteNote: (spaceId: string, path: string) =>
     invoke<DeleteResult>('delete_note', { spaceId, path }),
+
+  listGroups: (spaceId: string) => invoke<GroupMeta[]>('list_groups', { spaceId }),
+  setNoteColor: (spaceId: string, path: string, color: string | null) =>
+    invoke<void>('set_note_color', { spaceId, path, color }),
+  setNoteCollapsed: (spaceId: string, path: string, collapsed: boolean) =>
+    invoke<void>('set_note_collapsed', { spaceId, path, collapsed }),
+  setNoteExpanded: (spaceId: string, path: string, expanded: boolean) =>
+    invoke<void>('set_note_expanded', { spaceId, path, expanded }),
+  setNoteSize: (spaceId: string, path: string, width: number | null, height: number | null) =>
+    invoke<void>('set_note_size', { spaceId, path, width, height }),
+  setNotePositions: (spaceId: string, positions: CardPosition[]) =>
+    invoke<void>('set_note_positions', { spaceId, positions }),
+  resetLayout: (spaceId: string) => invoke<void>('reset_layout', { spaceId }),
+  toggleFavorite: (spaceId: string, path: string) =>
+    invoke<boolean>('toggle_favorite', { spaceId, path }),
+  listFavorites: () => invoke<FavoriteNoteInfo[]>('list_favorites'),
+  listLinks: (spaceId: string) => invoke<LinkInfo[]>('list_links', { spaceId }),
+  duplicateNote: (spaceId: string, path: string) =>
+    invoke<NoteSummary>('duplicate_note', { spaceId, path }),
+  moveNote: (spaceId: string, path: string, newParent: string | null, index: number | null) =>
+    invoke<NoteSummary>('move_note', { spaceId, path, newParent, index }),
+
+  createGroup: (
+    spaceId: string,
+    group: {
+      label: string;
+      color: string | null;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      members: string[];
+    },
+  ) => invoke<GroupMeta>('create_group', { spaceId, ...group }),
+  setGroupRect: (
+    spaceId: string,
+    groupId: string,
+    rect: { x: number; y: number; width: number; height: number },
+  ) => invoke<void>('set_group_rect', { spaceId, groupId, ...rect }),
+  renameGroup: (spaceId: string, groupId: string, label: string) =>
+    invoke<void>('rename_group', { spaceId, groupId, label }),
+  setGroupColor: (spaceId: string, groupId: string, color: string | null) =>
+    invoke<void>('set_group_color', { spaceId, groupId, color }),
+  addCardsToGroup: (spaceId: string, groupId: string, members: string[]) =>
+    invoke<void>('add_cards_to_group', { spaceId, groupId, members }),
+  removeCardFromGroup: (spaceId: string, path: string) =>
+    invoke<void>('remove_card_from_group', { spaceId, path }),
+  deleteGroup: (spaceId: string, groupId: string) =>
+    invoke<void>('delete_group', { spaceId, groupId }),
 
   listTrash: () => invoke<TrashEntrySummary[]>('list_trash'),
   restoreTrash: (entryId: string) => invoke<RestoreResult>('restore_trash', { entryId }),

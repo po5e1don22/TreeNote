@@ -285,6 +285,258 @@ async fn set_ui_state(state: State<'_, AppState>, ui: UiState) -> Result<UiState
     with_backend(state, move |backend| backend.vault_mut()?.set_ui_state(ui)).await
 }
 
+#[tauri::command]
+async fn list_groups(
+    state: State<'_, AppState>,
+    space_id: String,
+) -> Result<Vec<GroupMeta>, String> {
+    with_backend(state, move |backend| {
+        backend.vault()?.list_groups(&space_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note_color(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    color: Option<String>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.set_note_color(&space_id, &path, color)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note_collapsed(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    collapsed: bool,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_note_collapsed(&space_id, &path, collapsed)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note_expanded(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    expanded: bool,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_note_expanded(&space_id, &path, expanded)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note_size(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_note_size(&space_id, &path, width, height)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_note_positions(
+    state: State<'_, AppState>,
+    space_id: String,
+    positions: Vec<CardPosition>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_note_positions(&space_id, positions)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reset_layout(state: State<'_, AppState>, space_id: String) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.reset_layout(&space_id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn toggle_favorite(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+) -> Result<bool, String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.toggle_favorite(&space_id, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_favorites(state: State<'_, AppState>) -> Result<Vec<FavoriteNoteInfo>, String> {
+    with_backend(state, |backend| Ok(backend.vault()?.list_favorites())).await
+}
+
+#[tauri::command]
+async fn list_links(state: State<'_, AppState>, space_id: String) -> Result<Vec<LinkInfo>, String> {
+    with_backend(state, move |backend| backend.vault()?.list_links(&space_id)).await
+}
+
+#[tauri::command]
+async fn duplicate_note(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+) -> Result<NoteSummary, String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.duplicate_note(&space_id, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn move_note(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    new_parent: Option<String>,
+    index: Option<i64>,
+) -> Result<NoteSummary, String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .move_note(&space_id, &path, new_parent, index)
+    })
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn create_group(
+    state: State<'_, AppState>,
+    space_id: String,
+    label: String,
+    color: Option<String>,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    members: Vec<String>,
+) -> Result<GroupMeta, String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .create_group(&space_id, &label, color, x, y, width, height, members)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_group_rect(
+    state: State<'_, AppState>,
+    space_id: String,
+    group_id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_group_rect(&space_id, &group_id, x, y, width, height)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn rename_group(
+    state: State<'_, AppState>,
+    space_id: String,
+    group_id: String,
+    label: String,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .rename_group(&space_id, &group_id, &label)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_group_color(
+    state: State<'_, AppState>,
+    space_id: String,
+    group_id: String,
+    color: Option<String>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_group_color(&space_id, &group_id, color)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn add_cards_to_group(
+    state: State<'_, AppState>,
+    space_id: String,
+    group_id: String,
+    members: Vec<String>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .add_cards_to_group(&space_id, &group_id, members)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_card_from_group(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .remove_card_from_group(&space_id, &path)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn delete_group(
+    state: State<'_, AppState>,
+    space_id: String,
+    group_id: String,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.delete_group(&space_id, &group_id)
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -324,7 +576,26 @@ pub fn run() {
             restore_trash,
             empty_trash,
             get_ui_state,
-            set_ui_state
+            set_ui_state,
+            list_groups,
+            set_note_color,
+            set_note_collapsed,
+            set_note_expanded,
+            set_note_size,
+            set_note_positions,
+            reset_layout,
+            toggle_favorite,
+            list_favorites,
+            list_links,
+            duplicate_note,
+            move_note,
+            create_group,
+            set_group_rect,
+            rename_group,
+            set_group_color,
+            add_cards_to_group,
+            remove_card_from_group,
+            delete_group
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить TreeNote");

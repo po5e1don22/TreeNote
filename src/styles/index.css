@@ -22,6 +22,9 @@
   --line: #252a36;
   --accent: #d9a65a;
   --accent-soft: rgb(217 166 90 / 0.14);
+  --dot: rgb(255 255 255 / 0.075);
+  --edge: #2f3644;
+  --group-bg: rgb(255 255 255 / 0.025);
 }
 
 [data-theme='light'] {
@@ -32,6 +35,9 @@
   --line: #e3ded4;
   --accent: #a4681a;
   --accent-soft: rgb(164 104 26 / 0.12);
+  --dot: rgb(0 0 0 / 0.1);
+  --edge: #cfc8bb;
+  --group-bg: rgb(0 0 0 / 0.025);
 }
 
 @layer base {

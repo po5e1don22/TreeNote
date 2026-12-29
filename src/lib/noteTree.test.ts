@@ -10,7 +10,16 @@ function note(path: string, parent: string | null = null, order = 0): NoteSummar
     parent,
     order,
     color: null,
+    collapsed: false,
+    expanded: false,
+    width: null,
+    height: null,
+    x: null,
+    y: null,
+    groupId: null,
+    favorite: false,
     excerpt: '',
+    preview: '',
     modifiedAt: 0,
   };
 }
