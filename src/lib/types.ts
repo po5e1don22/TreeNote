@@ -23,7 +23,34 @@ export interface SpaceInfo {
   name: string;
   position: number;
   noteCount: number;
+  icon: string | null;
 }
+
+export interface AppearanceSettings {
+  palette: string;
+  editorFontSize: number;
+  coloredFormatting: boolean;
+  codeBlockStyle: string;
+  headingFont: string;
+  sidebarCollapsed: boolean;
+  propertiesCollapsed: boolean;
+}
+
+export interface VaultSettings {
+  appearance: AppearanceSettings;
+}
+
+export const DEFAULT_SETTINGS: VaultSettings = {
+  appearance: {
+    palette: 'primary',
+    editorFontSize: 15,
+    coloredFormatting: true,
+    codeBlockStyle: 'obsidian',
+    headingFont: 'sans',
+    sidebarCollapsed: false,
+    propertiesCollapsed: false,
+  },
+};
 
 export interface NoteSummary {
   path: string;

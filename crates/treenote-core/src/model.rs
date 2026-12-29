@@ -72,6 +72,9 @@ pub struct SpaceMeta {
     pub notes: BTreeMap<String, NoteMeta>,
     #[serde(default)]
     pub groups: Vec<GroupMeta>,
+    /// Иконка пространства: имя иконки lucide или эмодзи.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// Вкладка рабочего пространства: граф пространства или редактор заметки.
@@ -136,6 +139,65 @@ pub struct SpaceInfo {
     pub name: String,
     pub position: i64,
     pub note_count: usize,
+    pub icon: Option<String>,
+}
+
+/// Настройки оформления хранилища (`.treenote/settings.json`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppearanceSettings {
+    #[serde(default = "default_palette")]
+    pub palette: String,
+    #[serde(default = "default_editor_font_size")]
+    pub editor_font_size: f64,
+    #[serde(default = "default_true")]
+    pub colored_formatting: bool,
+    #[serde(default = "default_code_block_style")]
+    pub code_block_style: String,
+    #[serde(default = "default_heading_font")]
+    pub heading_font: String,
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    #[serde(default)]
+    pub properties_collapsed: bool,
+}
+
+fn default_palette() -> String {
+    "primary".to_string()
+}
+fn default_editor_font_size() -> f64 {
+    15.0
+}
+fn default_true() -> bool {
+    true
+}
+fn default_code_block_style() -> String {
+    "obsidian".to_string()
+}
+fn default_heading_font() -> String {
+    "sans".to_string()
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            palette: default_palette(),
+            editor_font_size: default_editor_font_size(),
+            colored_formatting: true,
+            code_block_style: default_code_block_style(),
+            heading_font: default_heading_font(),
+            sidebar_collapsed: false,
+            properties_collapsed: false,
+        }
+    }
+}
+
+/// Настройки хранилища целиком.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultSettings {
+    #[serde(default)]
+    pub appearance: AppearanceSettings,
 }
 
 #[derive(Debug, Clone, Serialize)]

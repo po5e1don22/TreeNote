@@ -1,4 +1,6 @@
 import { syntaxTree } from '@codemirror/language';
+
+import { normalizeCalloutType } from '../../lib/callouts';
 import type { Range } from '@codemirror/state';
 import {
   Decoration,
@@ -181,11 +183,33 @@ function buildDecorations(view: EditorView): DecorationSet {
         } else if (name === 'Blockquote') {
           const first = doc.lineAt(node.from).number;
           const last = doc.lineAt(node.to).number;
+          let calloutGroup: string | null = null;
           for (let n = first; n <= last; n += 1) {
             const line = doc.line(n);
-            addLine(line.from, 'cm-blockquote');
-            if (/^\s*>\s*\[![\w-]+\]/.test(line.text)) {
-              addLine(line.from, 'cm-callout');
+            const calloutMatch = /^(\s*>\s*)(\[!([\w-]+)\][+-]?)(.*)$/.exec(line.text);
+            if (calloutMatch) {
+              calloutGroup = normalizeCalloutType(calloutMatch[3] ?? 'note').group;
+            } else if (!/^\s*>/.test(line.text)) {
+              calloutGroup = null;
+            }
+            if (!calloutGroup) {
+              addLine(line.from, 'cm-blockquote');
+              continue;
+            }
+            addLine(line.from, `cm-callout cm-callout-${calloutGroup}`);
+            if (calloutMatch && !cursorLines.has(n)) {
+              const markerStart = line.from + (calloutMatch[1] ?? '').length;
+              const markerEnd = markerStart + (calloutMatch[2] ?? '').length;
+              addHide(markerStart, markerEnd);
+              const titleStart = markerEnd;
+              const titleEnd = line.to;
+              if (
+                line.text
+                  .slice((calloutMatch[1] ?? '').length + (calloutMatch[2] ?? '').length)
+                  .trim()
+              ) {
+                addMark(titleStart, titleEnd, 'cm-callout-title');
+              }
             }
           }
         } else if (name === 'QuoteMark') {

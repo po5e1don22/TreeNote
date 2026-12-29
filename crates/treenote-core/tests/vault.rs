@@ -850,3 +850,63 @@ fn invalid_paths_and_missing_targets_are_rejected() {
         .unwrap_err();
     assert!(matches!(error, CoreError::NotFound(_)));
 }
+
+#[test]
+fn settings_and_space_icons_are_validated_and_persisted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+    assert_eq!(space.icon, None);
+
+    // Иконка пространства: установка, сохранение, сброс, валидация.
+    let updated = vault
+        .set_space_icon(&space.id, Some("  star  ".into()))
+        .unwrap();
+    assert_eq!(updated.icon.as_deref(), Some("star"));
+    assert_eq!(vault.list_spaces()[0].icon.as_deref(), Some("star"));
+    assert!(vault
+        .set_space_icon(&space.id, Some("x".repeat(40)))
+        .is_err());
+    let cleared = vault.set_space_icon(&space.id, Some("   ".into())).unwrap();
+    assert_eq!(cleared.icon, None);
+    vault
+        .set_space_icon(&space.id, Some("book-open".into()))
+        .unwrap();
+
+    // Настройки по умолчанию.
+    let defaults = vault.settings();
+    assert_eq!(defaults.appearance.palette, "primary");
+    assert_eq!(defaults.appearance.editor_font_size, 15.0);
+    assert!(defaults.appearance.colored_formatting);
+    assert_eq!(defaults.appearance.code_block_style, "obsidian");
+    assert_eq!(defaults.appearance.heading_font, "sans");
+
+    // Некорректные значения приводятся к допустимым.
+    let mut settings = defaults.clone();
+    settings.appearance.palette = "neon".into();
+    settings.appearance.editor_font_size = 999.0;
+    settings.appearance.code_block_style = "unknown".into();
+    settings.appearance.heading_font = "comic".into();
+    settings.appearance.colored_formatting = false;
+    settings.appearance.sidebar_collapsed = true;
+    let saved = vault.set_settings(settings).unwrap();
+    assert_eq!(saved.appearance.palette, "primary");
+    assert_eq!(saved.appearance.editor_font_size, 28.0);
+    assert_eq!(saved.appearance.code_block_style, "obsidian");
+    assert_eq!(saved.appearance.heading_font, "sans");
+    assert!(!saved.appearance.colored_formatting);
+    assert!(saved.appearance.sidebar_collapsed);
+
+    let mut midnight = saved.clone();
+    midnight.appearance.palette = "midnight".into();
+    midnight.appearance.editor_font_size = 22.0;
+    midnight.appearance.code_block_style = "treenote".into();
+    midnight.appearance.heading_font = "serif".into();
+    vault.set_settings(midnight.clone()).unwrap();
+
+    // Всё сохраняется после повторного открытия.
+    drop(vault);
+    let reopened = open_vault(dir.path());
+    assert_eq!(reopened.settings(), midnight);
+    assert_eq!(reopened.list_spaces()[0].icon.as_deref(), Some("book-open"));
+}

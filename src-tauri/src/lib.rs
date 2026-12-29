@@ -537,6 +537,34 @@ async fn delete_group(
     .await
 }
 
+#[tauri::command]
+async fn get_settings(state: State<'_, AppState>) -> Result<VaultSettings, String> {
+    with_backend(state, |backend| Ok(backend.vault()?.settings())).await
+}
+
+#[tauri::command]
+async fn set_settings(
+    state: State<'_, AppState>,
+    settings: VaultSettings,
+) -> Result<VaultSettings, String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.set_settings(settings)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn set_space_icon(
+    state: State<'_, AppState>,
+    space_id: String,
+    icon: Option<String>,
+) -> Result<SpaceInfo, String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.set_space_icon(&space_id, icon)
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -595,7 +623,10 @@ pub fn run() {
             set_group_color,
             add_cards_to_group,
             remove_card_from_group,
-            delete_group
+            delete_group,
+            get_settings,
+            set_settings,
+            set_space_icon
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить TreeNote");

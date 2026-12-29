@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import {
   applyTheme,
+  getThemePreference,
   nextThemePreference,
-  readStoredTheme,
-  storeTheme,
+  setThemePreference,
+  subscribeTheme,
   themeLabel,
   type ThemePreference,
 } from './theme';
@@ -12,12 +13,17 @@ import {
 export interface ThemeControls {
   preference: ThemePreference;
   label: string;
+  setPreference: (preference: ThemePreference) => void;
   cycle: () => void;
 }
 
-/** Текущее предпочтение темы, применение к документу и переключение по кругу. */
+/** Текущее предпочтение темы (общий внешний store), применение и переключение. */
 export function useTheme(): ThemeControls {
-  const [preference, setPreference] = useState<ThemePreference>(() => readStoredTheme());
+  const preference = useSyncExternalStore<ThemePreference>(
+    subscribeTheme,
+    getThemePreference,
+    () => 'dark',
+  );
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -30,13 +36,13 @@ export function useTheme(): ThemeControls {
     return () => media.removeEventListener('change', apply);
   }, [preference]);
 
-  const cycle = useCallback(() => {
-    setPreference((current) => {
-      const next = nextThemePreference(current);
-      storeTheme(next);
-      return next;
-    });
+  const setPreference = useCallback((next: ThemePreference) => {
+    setThemePreference(next);
   }, []);
 
-  return { preference, label: themeLabel(preference), cycle };
+  const cycle = useCallback(() => {
+    setThemePreference(nextThemePreference(getThemePreference()));
+  }, []);
+
+  return { preference, label: themeLabel(preference), setPreference, cycle };
 }

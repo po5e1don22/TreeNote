@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it';
 import hljs from 'highlight.js';
+
+import { normalizeCalloutType } from './callouts';
 import type Token from 'markdown-it/lib/token.mjs';
 
 function escapeHtml(text: string): string {
@@ -154,10 +156,19 @@ const taskListRule: CoreRule = (state) => {
   }
 };
 
+interface CalloutMeta {
+  group: string;
+  icon: string;
+  title: string;
+  fold: 'closed' | 'open' | null;
+  rawType: string;
+}
+
 const calloutRule: CoreRule = (state) => {
   const tokens = state.tokens;
   for (let i = 0; i < tokens.length; i += 1) {
-    if (tokens[i]?.type !== 'blockquote_open') {
+    const open = tokens[i];
+    if (open?.type !== 'blockquote_open') {
       continue;
     }
     let j = i + 1;
@@ -172,16 +183,39 @@ const calloutRule: CoreRule = (state) => {
     if (!inline || inline.type !== 'inline') {
       continue;
     }
-    const match = /^\[!([\w-]+)\][+-]?\s*(.*)(?:\n|$)/.exec(inline.content);
+    const match = /^\[!([\w-]+)\]([+-])?\s*(.*)(?:\n|$)/.exec(inline.content);
     if (!match) {
       continue;
     }
-    const type = (match[1] ?? 'note').toLowerCase();
-    const title = (match[2] ?? '').trim() || type.charAt(0).toUpperCase() + type.slice(1);
+    const rawType = (match[1] ?? 'note').toLowerCase();
+    const style = normalizeCalloutType(rawType);
+    const marker = match[2] ?? '';
+    const title = (match[3] ?? '').trim() || rawType.charAt(0).toUpperCase() + rawType.slice(1);
     inline.content = inline.content.slice(match[0].length);
-    const quote = tokens[i];
-    if (quote) {
-      quote.meta = { ...(quote.meta as object | null), callout: { type, title } };
+    const callout: CalloutMeta = {
+      group: style.group,
+      icon: style.icon,
+      title,
+      fold: marker === '-' ? 'closed' : marker === '+' ? 'open' : null,
+      rawType,
+    };
+    open.meta = { ...(open.meta as object | null), callout };
+    // Закрывающий blockquote того же уровня получает те же метаданные (для </details>).
+    let depth = 0;
+    for (let k = i + 1; k < tokens.length; k += 1) {
+      const token = tokens[k];
+      if (!token) {
+        continue;
+      }
+      if (token.type === 'blockquote_open') {
+        depth += 1;
+      } else if (token.type === 'blockquote_close') {
+        if (depth === 0) {
+          token.meta = { ...(token.meta as object | null), callout };
+          break;
+        }
+        depth -= 1;
+      }
     }
   }
 };
@@ -222,7 +256,7 @@ function createRenderer(): MarkdownItInstance {
     const langAttr = language ? ` data-language="${escapeHtml(language)}"` : '';
     return (
       `<div class="code-block"${langAttr}>` +
-      `<div class="code-block-header"><span class="code-block-lang">${label}</span>` +
+      `<div class="code-block-header"><button type="button" class="code-block-lang" data-code-copy title="Копировать код">${label}</button>` +
       `<button type="button" class="code-copy-btn" data-code-copy>Копировать</button></div>` +
       `<pre><code class="${langClass}">${highlighted}</code></pre></div>\n`
     );
@@ -237,9 +271,25 @@ function createRenderer(): MarkdownItInstance {
   };
   md.renderer.rules.blockquote_open = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
-    const meta = (token?.meta ?? null) as { callout?: { type: string; title: string } } | null;
+    const meta = (token?.meta ?? null) as { callout?: CalloutMeta } | null;
+    const callout = meta?.callout;
+    if (!callout) {
+      return self.renderToken(tokens, idx, options);
+    }
+    const titleHtml =
+      `<span class="callout-icon">${escapeHtml(callout.icon)}</span>` +
+      `<span class="callout-title-text">${escapeHtml(callout.title)}</span>`;
+    const attrs = `class="callout callout-${escapeHtml(callout.group)}" data-callout="${escapeHtml(callout.rawType)}"`;
+    if (callout.fold) {
+      return `<details ${attrs}${callout.fold === 'open' ? ' open' : ''}><summary class="callout-title">${titleHtml}</summary>\n`;
+    }
+    return `<blockquote ${attrs}><p class="callout-title">${titleHtml}</p>\n`;
+  };
+  md.renderer.rules.blockquote_close = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx];
+    const meta = (token?.meta ?? null) as { callout?: CalloutMeta } | null;
     if (meta?.callout) {
-      return `<blockquote class="callout callout-${escapeHtml(meta.callout.type)}"><p class="callout-title">${escapeHtml(meta.callout.title)}</p>\n`;
+      return meta.callout.fold ? '</details>\n' : '</blockquote>\n';
     }
     return self.renderToken(tokens, idx, options);
   };

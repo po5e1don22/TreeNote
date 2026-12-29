@@ -32,14 +32,29 @@ describe('renderMarkdown', () => {
     expect(html).toContain('class="task-item"');
     expect(html).toContain('type="checkbox" disabled> задача');
     expect(html).toContain('type="checkbox" disabled checked> сделано');
-    expect(html).toContain('class="callout callout-warning"');
-    expect(html).toContain('class="callout-title">Внимание</p>');
+    expect(html).toContain('class="callout callout-warning" data-callout="warning"');
+    expect(html).toContain('callout-title-text">Внимание</span>');
+    expect(html).toContain('callout-icon">!</span>');
+  });
+
+  it('supports callout aliases and foldable callouts', () => {
+    const html = renderMarkdown(
+      '> [!hint]- Подсказка\n> Скрытый текст\n\n> [!danger] Опасно\n> Текст',
+    );
+    expect(html).toContain(
+      '<details class="callout callout-tip" data-callout="hint"><summary class="callout-title">',
+    );
+    expect(html).toContain('Скрытый текст');
+    expect(html).toContain('</details>');
+    expect(html).toContain('class="callout callout-danger" data-callout="danger"');
   });
 
   it('highlights fenced code with language label and copy button', () => {
     const html = renderMarkdown('```js\nconst x = 1;\n```');
     expect(html).toContain('class="code-block" data-language="js"');
-    expect(html).toContain('<span class="code-block-lang">js</span>');
+    expect(html).toContain(
+      'class="code-block-lang" data-code-copy title="Копировать код">js</button>',
+    );
     expect(html).toContain('data-code-copy');
     expect(html).toContain('<pre><code class="hljs language-js">');
     expect(html).toContain('hljs-keyword');
@@ -49,7 +64,8 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown('строка один\nстрока два\n\n> [!note] Заголовок\n> Текст цитаты');
     expect(html).toContain('строка один<br>');
     expect(html).toContain('строка два');
-    expect(html).toContain('class="callout-title">Заголовок</p>');
+    expect(html).toContain('callout-title-text">Заголовок</span>');
+    expect(html).toContain('<p>Текст цитаты</p>');
     expect(html).toContain('<p>Текст цитаты</p>');
   });
 });
