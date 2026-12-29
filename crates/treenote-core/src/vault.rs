@@ -45,6 +45,7 @@ pub struct Vault {
     id: String,
     spaces: Vec<SpaceMeta>,
     ui: UiState,
+    settings: VaultSettings,
     index: Index,
 }
 
@@ -87,6 +88,13 @@ impl Vault {
             UiState::default()
         };
 
+        let settings_path = meta_dir.join("settings.json");
+        let settings: VaultSettings = if settings_path.exists() {
+            serde_json::from_str(&read_text_lossy(&settings_path)?).unwrap_or_default()
+        } else {
+            VaultSettings::default()
+        };
+
         let index = Index::open(&meta_dir.join("index.db"))?;
         let mut vault = Self {
             root,
@@ -94,6 +102,7 @@ impl Vault {
             id: vault_file.id,
             spaces: Vec::new(),
             ui,
+            settings,
             index,
         };
         vault.sync_from_disk()?;
@@ -187,6 +196,7 @@ impl Vault {
                         updated_at: now,
                         notes: BTreeMap::new(),
                         groups: Vec::new(),
+                        icon: None,
                     };
                     next_position += 1;
                     Self::write_space_meta(&self.meta_dir, &meta)?;
@@ -356,6 +366,7 @@ impl Vault {
                 name: s.name.clone(),
                 position: s.position,
                 note_count: s.notes.len(),
+                icon: s.icon.clone(),
             })
             .collect()
     }
@@ -382,6 +393,7 @@ impl Vault {
             updated_at: now,
             notes: BTreeMap::new(),
             groups: Vec::new(),
+            icon: None,
         };
         Self::write_space_meta(&self.meta_dir, &meta)?;
         self.index.upsert_space(&meta.id, &meta.name)?;
@@ -390,6 +402,7 @@ impl Vault {
             name: meta.name.clone(),
             position: meta.position,
             note_count: 0,
+            icon: None,
         };
         self.spaces.push(meta);
         Self::sort_spaces(&mut self.spaces);
@@ -423,6 +436,7 @@ impl Vault {
             name: space.name.clone(),
             position: space.position,
             note_count: space.notes.len(),
+            icon: space.icon.clone(),
         })
     }
 
@@ -918,6 +932,7 @@ impl Vault {
             updated_at: now,
             notes: BTreeMap::new(),
             groups: Vec::new(),
+            icon: None,
         });
         if self.spaces.iter().any(|s| s.id == meta.id) {
             meta.id = Uuid::new_v4().to_string();
@@ -1119,6 +1134,73 @@ impl Vault {
     }
 
     // ───────────────────────── Раскладка, цвета, избранное ─────────────────────────
+
+    // ───────────────────────── Настройки и иконки пространств ─────────────────────────
+
+    pub fn settings(&self) -> VaultSettings {
+        self.settings.clone()
+    }
+
+    /// Сохраняет настройки, приводя значения к допустимым диапазонам.
+    pub fn set_settings(&mut self, mut settings: VaultSettings) -> Result<VaultSettings> {
+        let appearance = &mut settings.appearance;
+        appearance.palette = match appearance.palette.as_str() {
+            "primary" | "midnight" => appearance.palette.clone(),
+            _ => "primary".to_string(),
+        };
+        if !appearance.editor_font_size.is_finite() {
+            appearance.editor_font_size = 15.0;
+        }
+        appearance.editor_font_size = appearance.editor_font_size.clamp(13.0, 28.0);
+        appearance.code_block_style = match appearance.code_block_style.as_str() {
+            "obsidian" | "treenote" => appearance.code_block_style.clone(),
+            _ => "obsidian".to_string(),
+        };
+        appearance.heading_font = match appearance.heading_font.as_str() {
+            "sans" | "serif" => appearance.heading_font.clone(),
+            _ => "sans".to_string(),
+        };
+        write_atomic(
+            &self.meta_dir.join("settings.json"),
+            &serde_json::to_vec_pretty(&settings)?,
+        )?;
+        self.settings = settings.clone();
+        Ok(settings)
+    }
+
+    /// Назначает или сбрасывает иконку пространства (имя иконки lucide или эмодзи).
+    pub fn set_space_icon(&mut self, space_id: &str, icon: Option<String>) -> Result<SpaceInfo> {
+        let icon = match icon {
+            None => None,
+            Some(raw) => {
+                let trimmed = raw.trim().to_string();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.chars().count() > 32 || trimmed.chars().any(|c| c.is_control()) {
+                    return Err(CoreError::InvalidInput(
+                        "некорректная иконка пространства".to_string(),
+                    ));
+                } else {
+                    Some(trimmed)
+                }
+            }
+        };
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            space.icon = icon;
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        let space = &self.spaces[idx];
+        Ok(SpaceInfo {
+            id: space.id.clone(),
+            name: space.name.clone(),
+            position: space.position,
+            note_count: space.notes.len(),
+            icon: space.icon.clone(),
+        })
+    }
 
     pub fn list_groups(&self, space_id: &str) -> Result<Vec<GroupMeta>> {
         Ok(self.space_by_id(space_id)?.groups.clone())

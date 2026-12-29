@@ -77,8 +77,36 @@ export function applyTheme(
   return resolved;
 }
 
+type ThemeListener = () => void;
+const themeListeners = new Set<ThemeListener>();
+let currentPreference: ThemePreference | null = null;
+
+/** Текущее сохранённое предпочтение темы (общее для всех компонентов). */
+export function getThemePreference(): ThemePreference {
+  if (currentPreference === null) {
+    currentPreference = readStoredTheme();
+  }
+  return currentPreference;
+}
+
+export function setThemePreference(preference: ThemePreference): void {
+  currentPreference = preference;
+  storeTheme(preference);
+  for (const listener of themeListeners) {
+    listener();
+  }
+}
+
+export function subscribeTheme(listener: ThemeListener): () => void {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
+
 export function applyStoredTheme(): ThemePreference {
   const preference = readStoredTheme();
+  currentPreference = preference;
   applyTheme(preference);
   return preference;
 }

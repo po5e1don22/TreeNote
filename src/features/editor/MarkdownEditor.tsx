@@ -86,7 +86,12 @@ function applyFormatAction(view: EditorView, action: FormatAction): boolean {
 }
 
 const editorTheme = EditorView.theme({
-  '&': { height: '100%', fontSize: '15px', color: 'var(--ink)', backgroundColor: 'transparent' },
+  '&': {
+    height: '100%',
+    fontSize: 'var(--editor-font-size, 15px)',
+    color: 'var(--ink)',
+    backgroundColor: 'transparent',
+  },
   '.cm-scroller': { fontFamily: 'var(--font-sans)', lineHeight: '1.75', overflow: 'auto' },
   '.cm-content': { padding: '20px 32px 90px', caretColor: 'var(--accent)', minHeight: '100%' },
   '&.cm-focused': { outline: 'none' },

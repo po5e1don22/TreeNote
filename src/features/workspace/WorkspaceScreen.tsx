@@ -5,31 +5,42 @@ import {
   FileText,
   FolderOpen,
   GitBranch,
+  Image as ImageIcon,
   LayoutGrid,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
+  Settings,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
+import { Modal, primaryButtonClass } from '../../components/Modal';
 import { PromptDialog, type PromptRequest } from '../../components/PromptDialog';
 import { ThemeToggle } from '../../components/ThemeToggle';
 import { GraphView, type GraphHandle } from '../graph/GraphView';
 import { api } from '../../lib/api';
+import { applyAppearance } from '../../lib/appearance';
 import { errorMessage } from '../../lib/format';
 import { flushAllEditors } from '../../lib/saveFlush';
-import type {
-  FavoriteNoteInfo,
-  RecentVault,
-  SpaceInfo,
-  TabState,
-  VaultInfo,
+import { SPACE_ICONS } from '../../lib/spaceIconData';
+import { SpaceIcon } from '../../lib/spaceIcons';
+import {
+  DEFAULT_SETTINGS,
+  type FavoriteNoteInfo,
+  type RecentVault,
+  type SpaceInfo,
+  type TabState,
+  type VaultInfo,
+  type VaultSettings,
 } from '../../lib/types';
 import { BranchView } from './BranchView';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { NoteEditor } from './NoteEditor';
+import { SettingsDialog } from './SettingsDialog';
 import { TrashDialog } from './TrashDialog';
 import { VaultSwitcher } from './VaultSwitcher';
 
@@ -69,6 +80,7 @@ export function WorkspaceScreen({
 }: WorkspaceScreenProps) {
   const [spaces, setSpaces] = useState<SpaceInfo[]>([]);
   const [favorites, setFavorites] = useState<FavoriteNoteInfo[]>([]);
+  const [settings, setSettings] = useState<VaultSettings>(DEFAULT_SETTINGS);
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -78,6 +90,8 @@ export function WorkspaceScreen({
   const [trashOpen, setTrashOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [iconPickerSpaceId, setIconPickerSpaceId] = useState<string | null>(null);
   const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -98,6 +112,35 @@ export function WorkspaceScreen({
   const bumpData = useCallback(() => {
     setDataVersion((version) => version + 1);
   }, []);
+
+  useEffect(() => {
+    applyAppearance(settings);
+  }, [settings]);
+
+  const updateSettings = useCallback(
+    (next: VaultSettings) => {
+      setSettings(next);
+      applyAppearance(next);
+      void api
+        .setSettings(next)
+        .then((saved) => {
+          setSettings(saved);
+          applyAppearance(saved);
+        })
+        .catch((caught: unknown) => showToast(errorMessage(caught)));
+    },
+    [showToast],
+  );
+
+  const handlePickSpaceIcon = async (space: SpaceInfo, icon: string | null) => {
+    try {
+      const updated = await api.setSpaceIcon(space.id, icon);
+      setSpaces((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      setIconPickerSpaceId(null);
+    } catch (caught) {
+      showToast(errorMessage(caught));
+    }
+  };
 
   useEffect(
     () => () => {
@@ -269,10 +312,11 @@ export function WorkspaceScreen({
     let cancelled = false;
     (async () => {
       try {
-        const [spaceList, favList, rawUi] = await Promise.all([
+        const [spaceList, favList, rawUi, loadedSettings] = await Promise.all([
           api.listSpaces(),
           api.listFavorites(),
           api.getUiState(),
+          api.getSettings(),
         ]);
         if (cancelled) {
           return;
@@ -299,6 +343,7 @@ export function WorkspaceScreen({
         }
         setSpaces(spaceList);
         setFavorites(favList);
+        setSettings(loadedSettings);
         tabsRef.current = state.tabs;
         activeTabIdRef.current = state.activeTabId;
         setTabs(state.tabs);
@@ -576,6 +621,7 @@ export function WorkspaceScreen({
       );
     }
     list.push({ id: 'trash', title: 'Открыть корзину', run: () => setTrashOpen(true) });
+    list.push({ id: 'settings', title: 'Настройки оформления', run: () => setSettingsOpen(true) });
     return list;
   }, [activeTab, openSpaceTab, closeTab]);
 
@@ -634,123 +680,215 @@ export function WorkspaceScreen({
             <Trash2 size={15} aria-hidden />
             Корзина
           </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Настройки"
+            aria-label="Настройки"
+            className="flex size-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line/40 hover:text-ink"
+          >
+            <Settings size={15} aria-hidden />
+          </button>
           <ThemeToggle />
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
         {/* Сайдбар */}
-        <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/30">
-          <div className="flex items-center justify-between px-4 pt-4 pb-2">
-            <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
-              Пространства
-            </h2>
+        {settings.appearance.sidebarCollapsed ? (
+          <aside className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel/30 py-3">
             <button
               type="button"
-              onClick={openCreateSpace}
-              title="Новое пространство"
-              aria-label="Новое пространство"
-              className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+              onClick={() =>
+                updateSettings({
+                  ...settings,
+                  appearance: { ...settings.appearance, sidebarCollapsed: false },
+                })
+              }
+              title="Показать панель"
+              aria-label="Показать боковую панель"
+              className="mb-1 rounded-lg p-2 text-muted transition-colors hover:bg-line/50 hover:text-ink"
             >
-              <Plus size={15} aria-hidden />
+              <PanelLeftOpen size={16} aria-hidden />
             </button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-            {spaces.length === 0 ? (
-              <p className="px-2 py-3 text-xs leading-relaxed text-muted">
-                Пространств пока нет. Создайте первое — это папка внутри хранилища.
-              </p>
-            ) : (
-              <ul className="space-y-0.5">
-                {spaces.map((space) => {
-                  const isActive = activeTab?.spaceId === space.id && activeTab.kind === 'space';
-                  const inSpace = activeTab?.spaceId === space.id;
-                  return (
-                    <li
-                      key={space.id}
-                      className={`group flex items-center gap-1 rounded-lg pr-1 transition-colors ${
-                        isActive
-                          ? 'bg-accent-soft text-ink'
-                          : inSpace
-                            ? 'bg-line/30 text-ink'
-                            : 'text-muted hover:bg-line/30 hover:text-ink'
-                      }`}
-                    >
+            <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
+              {spaces.map((space) => {
+                const isActive = activeTab?.spaceId === space.id && activeTab.kind === 'space';
+                return (
+                  <button
+                    key={space.id}
+                    type="button"
+                    onClick={() => void openSpaceTab(space.id)}
+                    title={space.name}
+                    aria-label={`Открыть пространство «${space.name}»`}
+                    className={`flex size-9 items-center justify-center rounded-xl transition-colors ${
+                      isActive
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-muted hover:bg-line/40 hover:text-ink'
+                    }`}
+                  >
+                    <SpaceIcon icon={space.icon} size={17} />
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({
+                  ...settings,
+                  appearance: { ...settings.appearance, sidebarCollapsed: false },
+                })
+              }
+              title="Избранные заметки"
+              aria-label="Избранные заметки"
+              className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-accent"
+            >
+              <Star size={16} aria-hidden />
+            </button>
+          </aside>
+        ) : (
+          <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/30">
+            <div className="flex items-center justify-between px-4 pt-4 pb-2">
+              <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
+                Пространства
+              </h2>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSettings({
+                      ...settings,
+                      appearance: { ...settings.appearance, sidebarCollapsed: true },
+                    })
+                  }
+                  title="Свернуть панель"
+                  aria-label="Свернуть боковую панель"
+                  className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <PanelLeftClose size={15} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateSpace}
+                  title="Новое пространство"
+                  aria-label="Новое пространство"
+                  className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <Plus size={15} aria-hidden />
+                </button>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+              {spaces.length === 0 ? (
+                <p className="px-2 py-3 text-xs leading-relaxed text-muted">
+                  Пространств пока нет. Создайте первое — это папка внутри хранилища.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {spaces.map((space) => {
+                    const isActive = activeTab?.spaceId === space.id && activeTab.kind === 'space';
+                    const inSpace = activeTab?.spaceId === space.id;
+                    return (
+                      <li
+                        key={space.id}
+                        className={`group flex items-center gap-0.5 rounded-lg pr-1 transition-colors ${
+                          isActive
+                            ? 'bg-accent-soft text-ink'
+                            : inSpace
+                              ? 'bg-line/30 text-ink'
+                              : 'text-muted hover:bg-line/30 hover:text-ink'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void openSpaceTab(space.id)}
+                          className="min-w-0 flex-1 px-3 py-2 text-left"
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="flex min-w-0 items-center gap-2">
+                              <SpaceIcon
+                                icon={space.icon}
+                                size={15}
+                                className="shrink-0 text-muted"
+                              />
+                              <span className="truncate text-sm font-medium">{space.name}</span>
+                            </span>
+                            <span className="shrink-0 font-mono text-[10px] text-muted">
+                              {space.noteCount}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIconPickerSpaceId(space.id)}
+                          title="Иконка пространства"
+                          aria-label={`Выбрать иконку пространства «${space.name}»`}
+                          className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <ImageIcon size={13} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openRenameSpace(space)}
+                          title="Переименовать пространство"
+                          aria-label={`Переименовать пространство «${space.name}»`}
+                          className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Pencil size={13} aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDeleteSpace(space)}
+                          title="Удалить пространство в корзину"
+                          aria-label={`Удалить пространство «${space.name}» в корзину`}
+                          className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-red-300 group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Trash2 size={13} aria-hidden />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 border-t border-line px-4 pt-3 pb-2">
+              <Star size={12} className="text-muted" aria-hidden />
+              <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
+                Избранное
+              </h2>
+            </div>
+            <div className="max-h-56 min-h-0 overflow-y-auto px-2 pb-3">
+              {favorites.length === 0 ? (
+                <p className="px-2 pb-1 text-[11px] leading-relaxed text-muted">
+                  Отмечайте заметки звёздочкой на графе или в редакторе.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {favorites.map((favorite) => (
+                    <li key={`${favorite.spaceId}:${favorite.path}`}>
                       <button
                         type="button"
-                        onClick={() => void openSpaceTab(space.id)}
-                        className="min-w-0 flex-1 px-3 py-2 text-left"
+                        onClick={() => void openNoteTab(favorite.spaceId, favorite.path)}
+                        className="w-full rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-line/30"
                       >
-                        <span className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <LayoutGrid size={13} className="shrink-0 text-muted" aria-hidden />
-                            <span className="truncate text-sm font-medium">{space.name}</span>
-                          </span>
-                          <span className="shrink-0 font-mono text-[10px] text-muted">
-                            {space.noteCount}
-                          </span>
+                        <span className="block truncate text-xs text-ink">{favorite.title}</span>
+                        <span className="block truncate text-[10px] text-muted">
+                          {favorite.spaceName}
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => openRenameSpace(space)}
-                        title="Переименовать пространство"
-                        aria-label={`Переименовать пространство «${space.name}»`}
-                        className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-ink group-hover:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Pencil size={13} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openDeleteSpace(space)}
-                        title="Удалить пространство в корзину"
-                        aria-label={`Удалить пространство «${space.name}» в корзину`}
-                        className="rounded-md p-1 text-muted opacity-0 transition hover:bg-line/60 hover:text-red-300 group-hover:opacity-100 focus-visible:opacity-100"
-                      >
-                        <Trash2 size={13} aria-hidden />
-                      </button>
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+                  ))}
+                </ul>
+              )}
+            </div>
 
-          <div className="flex items-center gap-1.5 border-t border-line px-4 pt-3 pb-2">
-            <Star size={12} className="text-muted" aria-hidden />
-            <h2 className="text-[11px] font-medium tracking-[0.16em] text-muted uppercase">
-              Избранное
-            </h2>
-          </div>
-          <div className="max-h-56 min-h-0 overflow-y-auto px-2 pb-3">
-            {favorites.length === 0 ? (
-              <p className="px-2 pb-1 text-[11px] leading-relaxed text-muted">
-                Отмечайте заметки звёздочкой на графе или в редакторе.
-              </p>
-            ) : (
-              <ul className="space-y-0.5">
-                {favorites.map((favorite) => (
-                  <li key={`${favorite.spaceId}:${favorite.path}`}>
-                    <button
-                      type="button"
-                      onClick={() => void openNoteTab(favorite.spaceId, favorite.path)}
-                      className="w-full rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-line/30"
-                    >
-                      <span className="block truncate text-xs text-ink">{favorite.title}</span>
-                      <span className="block truncate text-[10px] text-muted">
-                        {favorite.spaceName}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
-            {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
-          </div>
-        </aside>
+            <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
+              {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+            </div>
+          </aside>
+        )}
 
         {/* Вкладки и содержимое */}
         <div className="flex min-w-0 flex-1 flex-col">
@@ -957,6 +1095,98 @@ export function WorkspaceScreen({
         />
       )}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
+      {settingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          onChange={updateSettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {iconPickerSpaceId &&
+        (() => {
+          const space = spaces.find((item) => item.id === iconPickerSpaceId);
+          return space ? (
+            <SpaceIconDialog
+              space={space}
+              onClose={() => setIconPickerSpaceId(null)}
+              onPick={(icon) => void handlePickSpaceIcon(space, icon)}
+            />
+          ) : null;
+        })()}
     </div>
+  );
+}
+
+function SpaceIconDialog({
+  space,
+  onClose,
+  onPick,
+}: {
+  space: SpaceInfo;
+  onClose: () => void;
+  onPick: (icon: string | null) => void;
+}) {
+  const [emoji, setEmoji] = useState(
+    space.icon && !SPACE_ICONS.some((item) => item.name === space.icon) ? space.icon : '',
+  );
+  return (
+    <Modal title={`Иконка пространства «${space.name}»`} onClose={onClose} widthClass="max-w-md">
+      <div className="space-y-4">
+        <div className="grid grid-cols-6 gap-1.5">
+          {SPACE_ICONS.map((item) => {
+            const IconComponent = item.icon;
+            const active = space.icon === item.name;
+            return (
+              <button
+                key={item.name}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                onClick={() => onPick(item.name)}
+                className={`flex size-10 items-center justify-center rounded-xl border transition-colors ${
+                  active
+                    ? 'border-accent bg-accent-soft text-accent'
+                    : 'border-line text-muted hover:border-accent/40 hover:text-ink'
+                }`}
+              >
+                <IconComponent size={17} aria-hidden />
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            title="Без иконки"
+            aria-label="Без иконки"
+            onClick={() => onPick(null)}
+            className={`flex size-10 items-center justify-center rounded-xl border text-xs transition-colors ${
+              !space.icon
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-line text-muted hover:border-accent/40 hover:text-ink'
+            }`}
+          >
+            —
+          </button>
+        </div>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onPick(emoji.trim() || null);
+          }}
+        >
+          <input
+            value={emoji}
+            onChange={(event) => setEmoji(event.target.value)}
+            maxLength={8}
+            placeholder="Или эмодзи: 📚"
+            aria-label="Эмодзи для иконки пространства"
+            className="min-w-0 flex-1 rounded-xl border border-line bg-canvas px-3 py-2 text-sm outline-none focus:border-accent/70"
+          />
+          <button type="submit" className={primaryButtonClass}>
+            Сохранить
+          </button>
+        </form>
+      </div>
+    </Modal>
   );
 }

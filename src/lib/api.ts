@@ -16,6 +16,7 @@ import type {
   TrashEntrySummary,
   UiState,
   VaultInfo,
+  VaultSettings,
   VaultStatus,
 } from './types';
 
@@ -35,6 +36,11 @@ export const api = {
   renameSpace: (spaceId: string, newName: string) =>
     invoke<SpaceInfo>('rename_space', { spaceId, newName }),
   deleteSpace: (spaceId: string) => invoke<DeleteResult>('delete_space', { spaceId }),
+  setSpaceIcon: (spaceId: string, icon: string | null) =>
+    invoke<SpaceInfo>('set_space_icon', { spaceId, icon }),
+
+  getSettings: () => invoke<VaultSettings>('get_settings'),
+  setSettings: (settings: VaultSettings) => invoke<VaultSettings>('set_settings', { settings }),
 
   listNotes: (spaceId: string) => invoke<NoteSummary[]>('list_notes', { spaceId }),
   createNote: (spaceId: string, title: string, parent: string | null = null) =>
