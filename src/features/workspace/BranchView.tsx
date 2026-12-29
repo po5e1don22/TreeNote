@@ -107,7 +107,8 @@ export function BranchView({
               spaceId={spaceId}
               path={note.path}
               refreshToken={refreshToken}
-              linkTitles={notes.filter((item) => item.path !== note.path).map((item) => item.title)}
+              linkIndex={notes.map((item) => ({ path: item.path, title: item.title }))}
+              onOpenNote={(targetPath) => onOpenNote(spaceId, targetPath)}
               onToast={onToast}
               onChanged={onChanged}
             />
@@ -123,7 +124,8 @@ interface BranchNoteEditorProps {
   spaceId: string;
   path: string;
   refreshToken: number;
-  linkTitles: string[];
+  linkIndex: Array<{ path: string; title: string }>;
+  onOpenNote: (path: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
 }
@@ -134,7 +136,8 @@ function BranchNoteEditor({
   spaceId,
   path,
   refreshToken,
-  linkTitles,
+  linkIndex,
+  onOpenNote,
   onToast,
   onChanged,
 }: BranchNoteEditorProps) {
@@ -265,7 +268,23 @@ function BranchNoteEditor({
       <MarkdownEditor
         value={content}
         ariaLabel={`Текст заметки «${doc.title}»`}
-        linkTitles={linkTitles}
+        linkTitles={linkIndex.filter((item) => item.path !== path).map((item) => item.title)}
+        onOpenWikilink={(target) => {
+          const normalized = target.trim().toLowerCase();
+          const found =
+            linkIndex.find((item) => item.title.toLowerCase() === normalized) ??
+            linkIndex.find((item) => item.title.toLowerCase().includes(normalized));
+          if (!found) {
+            onToast(`Заметка «${target}» не найдена`);
+            return;
+          }
+          if (found.path !== path) {
+            onOpenNote(found.path);
+          }
+        }}
+        onOpenUrl={(url) => {
+          void api.openUrl(url).catch((caught: unknown) => onToast(errorMessage(caught)));
+        }}
         onChange={(value) => {
           contentRef.current = value;
           setContent(value);

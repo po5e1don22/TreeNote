@@ -132,7 +132,7 @@ export function NoteEditor({
   const [favorite, setFavorite] = useState(false);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [backlinks, setBacklinks] = useState<Array<{ path: string; title: string }>>([]);
-  const [linkTitles, setLinkTitles] = useState<string[]>([]);
+  const [noteIndex, setNoteIndex] = useState<Array<{ path: string; title: string }>>([]);
   const [showBacklinks, setShowBacklinks] = useState(true);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
@@ -205,7 +205,7 @@ export function NoteEditor({
         setBacklinks(
           sources.map((source) => ({ path: source, title: titles.get(source) ?? source })),
         );
-        setLinkTitles(notes.filter((note) => note.path !== path).map((note) => note.title));
+        setNoteIndex(notes.map((note) => ({ path: note.path, title: note.title })));
       })
       .catch(() => {});
     return () => {
@@ -420,8 +420,55 @@ export function NoteEditor({
     };
   }, [refreshToken, applyDocument]);
 
+  const openWikilink = useCallback(
+    (target: string) => {
+      const normalized = target.trim().toLowerCase();
+      const found =
+        noteIndex.find((note) => note.title.toLowerCase() === normalized) ??
+        noteIndex.find((note) => note.title.toLowerCase().includes(normalized));
+      if (!found) {
+        onToast(`Заметка «${target}» не найдена`);
+        return;
+      }
+      if (found.path === path) {
+        return;
+      }
+      onOpenNote(spaceId, found.path);
+    },
+    [noteIndex, path, spaceId, onOpenNote, onToast],
+  );
+
+  const openExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openUrl(url);
+      } catch (caught) {
+        onToast(errorMessage(caught));
+      }
+    },
+    [onToast],
+  );
+
   const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    const wikilink = target.closest<HTMLElement>('.wikilink');
+    if (wikilink) {
+      event.preventDefault();
+      const name = wikilink.dataset.target ?? '';
+      if (name) {
+        openWikilink(name);
+      }
+      return;
+    }
+    const anchor = target.closest<HTMLAnchorElement>('a');
+    if (anchor) {
+      event.preventDefault();
+      const href = anchor.getAttribute('href') ?? '';
+      if (/^(https?:|mailto:)/i.test(href)) {
+        void openExternalUrl(href);
+      }
+      return;
+    }
     const button = target.closest('[data-code-copy]');
     if (!(button instanceof HTMLButtonElement)) {
       return;
@@ -571,7 +618,9 @@ export function NoteEditor({
               onChange={handleContentChange}
               handleRef={editorHandleRef}
               ariaLabel="Текст заметки"
-              linkTitles={linkTitles}
+              linkTitles={noteIndex.filter((note) => note.path !== path).map((note) => note.title)}
+              onOpenWikilink={openWikilink}
+              onOpenUrl={(url) => void openExternalUrl(url)}
             />
           ) : (
             <div

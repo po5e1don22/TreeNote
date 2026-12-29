@@ -1314,6 +1314,9 @@ export function GraphView({
     const hasChildren = childrenInfo.hasChildren(path);
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
+    // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
+    // чтобы содержимое подстраивалось под новые ширину и высоту.
+    const customSize = note.width !== null || note.height !== null;
     // Сцена рендерится в экранных координатах (world × zoom + pan) без CSS-transform:
     // это даёт чёткий текст на любом масштабе и избавляет WebKit от артефактов
     // перерисовки при перетаскивании карточек на зуме.
@@ -1358,7 +1361,9 @@ export function GraphView({
         className="absolute flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
         <div className="flex items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
-          <h3 className="line-clamp-2 min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink">
+          <h3
+            className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
+          >
             {note.title}
           </h3>
           <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
@@ -1408,7 +1413,9 @@ export function GraphView({
             {note.preview || 'Пустая заметка'}
           </div>
         ) : note.excerpt ? (
-          <p className="line-clamp-3 px-[0.95em] pt-[0.25em] pb-[0.8em] text-[0.85em] leading-[1.5] break-words text-muted">
+          <p
+            className={`${customSize ? '' : 'line-clamp-3 '}px-[0.95em] pt-[0.25em] pb-[0.8em] text-[0.85em] leading-[1.5] break-words text-muted`}
+          >
             {note.excerpt}
           </p>
         ) : (

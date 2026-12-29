@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
   CardPosition,
@@ -101,4 +102,7 @@ export const api = {
 
   getUiState: () => invoke<UiState>('get_ui_state'),
   setUiState: (ui: UiState) => invoke<UiState>('set_ui_state', { ui }),
+
+  /** Открывает внешнюю ссылку в системном браузере. */
+  openUrl: (url: string) => openExternalUrl(url),
 };

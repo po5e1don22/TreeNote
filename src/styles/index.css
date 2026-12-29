@@ -165,6 +165,45 @@
   font-size: 0.82em;
   opacity: 0.8;
 }
+.cm-wikilink,
+.cm-link {
+  cursor: pointer;
+}
+
+/* Окно автодополнения CodeMirror */
+.cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px rgb(0 0 0 / 0.4);
+  padding: 4px;
+  overflow: hidden;
+  font-family: var(--font-sans);
+}
+.cm-tooltip-autocomplete > ul {
+  max-height: 240px;
+  font-family: var(--font-sans);
+}
+.cm-tooltip-autocomplete > ul > li {
+  display: flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--accent-soft) !important;
+  color: var(--ink) !important;
+}
+.cm-completionLabel {
+  font-size: 13px;
+}
+.cm-completionMatchedText {
+  text-decoration: none !important;
+  color: var(--accent);
+  font-weight: 600;
+}
 
 /* Режим чтения */
 .md-rendered {
@@ -341,6 +380,7 @@
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 3px;
+  cursor: pointer;
 }
 .md-rendered .tag {
   color: var(--accent);
