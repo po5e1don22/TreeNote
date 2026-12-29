@@ -16,7 +16,7 @@
 
 ## Статус
 
-Проект в стадии проектирования и подготовки каркаса. Первая версия (v0.1 MVP) ещё не выпущена.
+Каркас приложения готов (этап 0): окно Tauri открывается, тема переключается, интерфейс и Rust-ядро общаются по IPC. Первая версия (v0.1 MVP) в разработке — следующий этап: хранилище и файлы.
 
 ## Документация
 
@@ -36,6 +36,31 @@
 - **Редактор:** CodeMirror 6 (режим Live Preview) + рендер Markdown для чтения
 - **Индекс:** SQLite (rusqlite, FTS5) — пересобираемый кэш для поиска и графа
 - **Файлы:** Markdown (CommonMark + GitHub + расширения Obsidian)
+
+## Разработка
+
+### Требования
+
+- **Node.js 24+** и npm;
+- **Rust stable** (1.92+) с компонентами `rustfmt` и `clippy`;
+- **Linux (Debian/Ubuntu):** `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf`;
+- **Windows:** MSVC Build Tools и WebView2 (в Windows 10/11 обычно уже установлен).
+
+### Команды
+
+| Команда | Что делает |
+| --- | --- |
+| `npm install` | Установить зависимости фронтенда |
+| `npm run desktop:dev` | Запустить приложение в режиме разработки |
+| `npm run desktop:build` | Собрать приложение (`npm run desktop:build -- --no-bundle` — только бинарник) |
+| `npm run lint` / `npm run format:check` | ESLint / Prettier |
+| `npm run typecheck` | Проверка типов TypeScript |
+| `npm test` | Тесты фронтенда (Vitest) |
+| `cargo fmt --all -- --check` | Форматирование Rust |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Линтер Rust |
+| `cargo test --workspace` | Тесты Rust |
+
+Структура репозитория: `src/` — фронтенд (React), `crates/treenote-core/` — ядро на Rust, `src-tauri/` — оболочка Tauri, `docs/` — документация.
 
 ## Платформы
 
