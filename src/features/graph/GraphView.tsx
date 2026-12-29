@@ -53,6 +53,7 @@ export interface GraphHandle {
   fitView: () => void;
   groupSelected: () => void;
   openSelected: () => void;
+  openBranch: () => void;
 }
 
 interface GraphViewProps {
@@ -61,6 +62,7 @@ interface GraphViewProps {
   refreshToken: number;
   handleRef: MutableRefObject<GraphHandle | null>;
   onOpenNote: (spaceId: string, path: string) => void;
+  onOpenBranch: (spaceId: string, path: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
 }
@@ -247,6 +249,7 @@ export function GraphView({
   refreshToken,
   handleRef,
   onOpenNote,
+  onOpenBranch,
   onToast,
   onChanged,
 }: GraphViewProps) {
@@ -1143,6 +1146,13 @@ export function GraphView({
     }
   }, [createNote, onToast]);
 
+  const openBranchSelected = useCallback(() => {
+    const first = selectionRef.current.values().next().value as string | undefined;
+    if (first) {
+      onOpenBranch(spaceId, first);
+    }
+  }, [onOpenBranch, spaceId]);
+
   const actionsRef = useRef({
     createNote,
     createChild,
@@ -1176,11 +1186,12 @@ export function GraphView({
       fitView: () => actionsRef.current.fitView(),
       groupSelected: () => void actionsRef.current.groupSelected(),
       openSelected: () => actionsRef.current.openSelected(),
+      openBranch: () => openBranchSelected(),
     };
     return () => {
       handleRef.current = null;
     };
-  }, [handleRef]);
+  }, [handleRef, openBranchSelected]);
 
   useEffect(() => {
     const isTyping = (target: EventTarget | null) =>
@@ -1740,6 +1751,14 @@ export function GraphView({
                     }}
                   >
                     Открыть
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      onOpenBranch(spaceId, menuNote.path);
+                    }}
+                  >
+                    Открыть ветку
                   </MenuItem>
                   <div className="my-1 border-t border-line" />
                 </>

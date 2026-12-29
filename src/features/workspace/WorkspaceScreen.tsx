@@ -27,6 +27,7 @@ import type {
   TabState,
   VaultInfo,
 } from '../../lib/types';
+import { BranchView } from './BranchView';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { NoteEditor } from './NoteEditor';
 import { TrashDialog } from './TrashDialog';
@@ -161,6 +162,26 @@ export function WorkspaceScreen({
       const tab: TabState = {
         id: newTabId(),
         kind: 'note',
+        spaceId,
+        notePath: path,
+      };
+      await persistTabs([...tabsRef.current, tab], tab.id);
+    },
+    [persistTabs],
+  );
+
+  const openBranchTab = useCallback(
+    async (spaceId: string, path: string) => {
+      const existing = tabsRef.current.find(
+        (tab) => tab.kind === 'branch' && tab.spaceId === spaceId && tab.notePath === path,
+      );
+      if (existing) {
+        await persistTabs(tabsRef.current, existing.id);
+        return;
+      }
+      const tab: TabState = {
+        id: newTabId(),
+        kind: 'branch',
         spaceId,
         notePath: path,
       };
@@ -522,6 +543,11 @@ export function WorkspaceScreen({
           run: () => graphRef.current?.openSelected(),
         },
         {
+          id: 'open-branch',
+          title: 'Открыть ветку выбранной заметки',
+          run: () => graphRef.current?.openBranch(),
+        },
+        {
           id: 'auto-layout',
           title: 'Авто-раскладка графа',
           run: () => graphRef.current?.autoLayout(),
@@ -556,6 +582,9 @@ export function WorkspaceScreen({
   const tabTitle = (tab: TabState) => {
     if (tab.kind === 'note') {
       return noteTitleFromPath(tab.notePath);
+    }
+    if (tab.kind === 'branch') {
+      return `Ветка · ${noteTitleFromPath(tab.notePath)}`;
     }
     return spaces.find((space) => space.id === tab.spaceId)?.name ?? 'Граф';
   };
@@ -761,6 +790,8 @@ export function WorkspaceScreen({
                   >
                     {tab.kind === 'space' ? (
                       <LayoutGrid size={12} className="shrink-0 text-muted" aria-hidden />
+                    ) : tab.kind === 'branch' ? (
+                      <GitBranch size={12} className="shrink-0 text-muted" aria-hidden />
                     ) : (
                       <FileText size={12} className="shrink-0 text-muted" aria-hidden />
                     )}
@@ -800,6 +831,7 @@ export function WorkspaceScreen({
                 refreshToken={refreshToken}
                 handleRef={graphRef}
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
+                onOpenBranch={(spaceId, path) => void openBranchTab(spaceId, path)}
                 onToast={showToast}
                 onChanged={bumpData}
               />
@@ -810,10 +842,25 @@ export function WorkspaceScreen({
                 tabId={activeTab.id}
                 spaceId={activeTab.spaceId}
                 path={activeTab.notePath}
+                revision={dataVersion}
                 refreshToken={refreshToken}
                 onRenamed={(newPath) => handleNoteRenamed(activeTab.id, newPath)}
                 onDeleted={() => void closeTab(activeTab.id)}
                 onOpenGraph={() => void openSpaceTab(activeTab.spaceId)}
+                onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
+                onToast={showToast}
+                onChanged={bumpData}
+              />
+            )}
+            {activeTab?.kind === 'branch' && activeTab.notePath && (
+              <BranchView
+                key={activeTab.id}
+                tabId={activeTab.id}
+                spaceId={activeTab.spaceId}
+                rootPath={activeTab.notePath}
+                revision={dataVersion}
+                refreshToken={refreshToken}
+                onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
                 onToast={showToast}
                 onChanged={bumpData}
               />

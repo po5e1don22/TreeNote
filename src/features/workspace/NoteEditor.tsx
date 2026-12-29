@@ -1,9 +1,37 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { LayoutGrid, Star, Trash2 } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type MutableRefObject,
+} from 'react';
+import {
+  Bold,
+  BookOpen,
+  Code,
+  Heading1,
+  Heading2,
+  Heading3,
+  Italic,
+  LayoutGrid,
+  Link2,
+  List,
+  ListChecks,
+  ListOrdered,
+  Pencil,
+  Quote,
+  Star,
+  Strikethrough,
+  Trash2,
+} from 'lucide-react';
 
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
+import { MarkdownEditor, type MarkdownEditorHandle } from '../editor/MarkdownEditor';
+import type { FormatAction } from '../editor/formatting';
 import { api } from '../../lib/api';
 import { errorMessage } from '../../lib/format';
+import { renderMarkdown } from '../../lib/markdown';
 import { registerFlusher } from '../../lib/saveFlush';
 import type { NoteDocument } from '../../lib/types';
 
@@ -27,30 +55,48 @@ const SAVE_CLASSES: Record<SaveState, string> = {
 
 const AUTOSAVE_DELAY_MS = 700;
 
+const TOOLBAR: Array<{ action: FormatAction; title: string; icon: typeof Bold }> = [
+  { action: 'bold', title: 'Жирный (Ctrl+B)', icon: Bold },
+  { action: 'italic', title: 'Курсив (Ctrl+I)', icon: Italic },
+  { action: 'strike', title: 'Зачёркнутый (Ctrl+Shift+X)', icon: Strikethrough },
+  { action: 'inline-code', title: 'Код в строке', icon: Code },
+  { action: 'heading-1', title: 'Заголовок 1 (Ctrl+Alt+1)', icon: Heading1 },
+  { action: 'heading-2', title: 'Заголовок 2 (Ctrl+Alt+2)', icon: Heading2 },
+  { action: 'heading-3', title: 'Заголовок 3 (Ctrl+Alt+3)', icon: Heading3 },
+  { action: 'quote', title: 'Цитата (Ctrl+Shift+Q)', icon: Quote },
+  { action: 'bullet-list', title: 'Маркированный список (Ctrl+Shift+8)', icon: List },
+  { action: 'ordered-list', title: 'Нумерованный список (Ctrl+Shift+7)', icon: ListOrdered },
+  { action: 'task-list', title: 'Список задач (Ctrl+Shift+9)', icon: ListChecks },
+];
+
 interface NoteEditorProps {
   tabId: string;
   spaceId: string;
   path: string;
+  revision: number;
   refreshToken: number;
   onRenamed: (newPath: string) => void;
   onDeleted: () => void;
   onOpenGraph: () => void;
+  onOpenNote: (spaceId: string, path: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
 }
 
 /**
- * Редактор одной заметки во вкладке (этап 2: текстовый Markdown; на этапе 3
- * его заменит CodeMirror с Live Preview). Сохранение — с задержкой и сериализацией.
+ * Редактор заметки во вкладке: CodeMirror с Live Preview, режим чтения,
+ * панель форматирования, обратные ссылки, автосохранение.
  */
 export function NoteEditor({
   tabId,
   spaceId,
   path,
+  revision,
   refreshToken,
   onRenamed,
   onDeleted,
   onOpenGraph,
+  onOpenNote,
   onToast,
   onChanged,
 }: NoteEditorProps) {
@@ -59,6 +105,9 @@ export function NoteEditor({
   const [titleDraft, setTitleDraft] = useState('');
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [favorite, setFavorite] = useState(false);
+  const [mode, setMode] = useState<'edit' | 'read'>('edit');
+  const [backlinks, setBacklinks] = useState<Array<{ path: string; title: string }>>([]);
+  const [showBacklinks, setShowBacklinks] = useState(true);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
   const docRef = useRef<NoteDocument | null>(null);
@@ -71,6 +120,7 @@ export function NoteEditor({
   const skipRenameRef = useRef(false);
   const pathRef = useRef(path);
   const spaceIdRef = useRef(spaceId);
+  const editorHandleRef: MutableRefObject<MarkdownEditorHandle | null> = useRef(null);
 
   useEffect(() => {
     pathRef.current = path;
@@ -107,7 +157,6 @@ export function NoteEditor({
     [applyDocument, onToast],
   );
 
-  // Загрузка при монтировании и при смене пути (если он изменился не из-за переименования здесь).
   useEffect(() => {
     if (docRef.current?.path === path && spaceIdRef.current === spaceId) {
       return;
@@ -116,6 +165,26 @@ export function NoteEditor({
     pathRef.current = path;
     void loadNote(spaceId, path);
   }, [spaceId, path, loadNote]);
+
+  // Обратные ссылки: кто ссылается на эту заметку.
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([api.listLinks(spaceId), api.listNotes(spaceId)])
+      .then(([links, notes]) => {
+        if (cancelled) {
+          return;
+        }
+        const titles = new Map(notes.map((note) => [note.path, note.title]));
+        const sources = [...new Set(links.filter((l) => l.target === path).map((l) => l.source))];
+        setBacklinks(
+          sources.map((source) => ({ path: source, title: titles.get(source) ?? source })),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [spaceId, path, revision, refreshToken]);
 
   const flushSave = useCallback(async (): Promise<void> => {
     if (saveTimerRef.current !== null) {
@@ -254,10 +323,30 @@ export function NoteEditor({
     }
   };
 
-  // Внешний сброс правок (перед закрытием вкладки, удалением, сменой хранилища).
+  // Ctrl+E — переключение «редактирование ↔ чтение».
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.code !== 'KeyE') {
+        return;
+      }
+      if (
+        document.querySelector('[data-command-palette]') !== null ||
+        document.querySelector('[data-modal-backdrop]') !== null
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setMode((current) => (current === 'edit' ? 'read' : 'edit'));
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   useEffect(() => registerFlusher(tabId, flushSave), [tabId, flushSave]);
 
-  // Сохранение при потере фокуса окном и при размонтировании вкладки.
   useEffect(() => {
     const onBlur = () => {
       void flushSave();
@@ -270,7 +359,6 @@ export function NoteEditor({
         saveTimerRef.current = null;
       }
       if (dirtyRef.current && !savingRef.current && docRef.current) {
-        // Вкладка закрывается/переключается: досохраняем последние правки без ожидания.
         const current = docRef.current;
         dirtyRef.current = false;
         void api
@@ -280,7 +368,6 @@ export function NoteEditor({
     };
   }, [flushSave]);
 
-  // Внешние изменения файла: обновляем содержимое, если нет несохранённых правок.
   useEffect(() => {
     if (refreshToken === 0) {
       return undefined;
@@ -300,9 +387,7 @@ export function NoteEditor({
           applyDocument(fresh);
         }
       })
-      .catch(() => {
-        // заметку могли удалить снаружи — вкладку закроет валидация состояния
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -358,6 +443,21 @@ export function NoteEditor({
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
+            title={mode === 'edit' ? 'Режим чтения (Ctrl+E)' : 'Редактирование (Ctrl+E)'}
+            aria-label={mode === 'edit' ? 'Режим чтения' : 'Редактирование'}
+            onClick={() => setMode((current) => (current === 'edit' ? 'read' : 'edit'))}
+            className={`rounded-lg p-1.5 transition-colors hover:bg-line/50 ${
+              mode === 'read' ? 'text-accent' : 'text-muted hover:text-ink'
+            }`}
+          >
+            {mode === 'edit' ? (
+              <BookOpen size={15} aria-hidden />
+            ) : (
+              <Pencil size={15} aria-hidden />
+            )}
+          </button>
+          <button
+            type="button"
             title={favorite ? 'Убрать из избранного' : 'В избранное'}
             aria-label={favorite ? 'Убрать из избранного' : 'В избранное'}
             onClick={() => void toggleFavorite()}
@@ -366,6 +466,17 @@ export function NoteEditor({
             }`}
           >
             <Star size={15} className={favorite ? 'fill-accent' : ''} aria-hidden />
+          </button>
+          <button
+            type="button"
+            title={showBacklinks ? 'Скрыть обратные ссылки' : 'Показать обратные ссылки'}
+            aria-label="Обратные ссылки"
+            onClick={() => setShowBacklinks((value) => !value)}
+            className={`rounded-lg p-1.5 transition-colors hover:bg-line/50 ${
+              showBacklinks ? 'text-accent' : 'text-muted hover:text-ink'
+            }`}
+          >
+            <Link2 size={15} aria-hidden />
           </button>
           <button
             type="button"
@@ -387,14 +498,71 @@ export function NoteEditor({
           </button>
         </div>
       </div>
-      <textarea
-        value={content}
-        onChange={(event) => handleContentChange(event.target.value)}
-        placeholder="Пишите заметку в Markdown…"
-        spellCheck={false}
-        aria-label="Текст заметки"
-        className="min-h-0 flex-1 resize-none bg-transparent px-8 py-6 text-[15px] leading-7 outline-none placeholder:text-muted/60"
-      />
+
+      {mode === 'edit' && (
+        <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line bg-panel/20 px-5 py-1">
+          {TOOLBAR.map(({ action, title, icon: Icon }) => (
+            <button
+              key={action}
+              type="button"
+              title={title}
+              aria-label={title}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => editorHandleRef.current?.applyFormat(action)}
+              className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+            >
+              <Icon size={15} aria-hidden />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">
+          {mode === 'edit' ? (
+            <MarkdownEditor
+              value={content}
+              onChange={handleContentChange}
+              handleRef={editorHandleRef}
+              ariaLabel="Текст заметки"
+            />
+          ) : (
+            <div
+              className="md-rendered h-full overflow-y-auto"
+              // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
+            />
+          )}
+        </div>
+
+        {showBacklinks && (
+          <aside className="flex w-56 shrink-0 flex-col overflow-y-auto border-l border-line bg-panel/20 p-3">
+            <h3 className="px-1 text-[10px] font-medium tracking-[0.16em] text-muted uppercase">
+              Обратные ссылки
+            </h3>
+            {backlinks.length === 0 ? (
+              <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+                Пока никто не ссылается на эту заметку. Добавьте [[{doc.title}]] в другую заметку.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1">
+                {backlinks.map((item) => (
+                  <li key={item.path}>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNote(spaceId, item.path)}
+                      className="w-full rounded-lg px-2 py-1.5 text-left text-xs break-words text-ink transition-colors hover:bg-line/40"
+                    >
+                      {item.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </aside>
+        )}
+      </div>
+
       {confirm && <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />}
     </div>
   );
