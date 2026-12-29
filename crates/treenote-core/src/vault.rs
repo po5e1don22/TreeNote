@@ -1090,7 +1090,7 @@ impl Vault {
                     note_path: None,
                     ..tab
                 }),
-                "note" => {
+                "note" | "branch" => {
                     let exists = tab
                         .note_path
                         .as_deref()

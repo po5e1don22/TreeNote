@@ -75,7 +75,7 @@ export interface FavoriteNoteInfo {
 
 export interface TabState {
   id: string;
-  kind: 'space' | 'note';
+  kind: 'space' | 'note' | 'branch';
   spaceId: string;
   notePath: string | null;
 }

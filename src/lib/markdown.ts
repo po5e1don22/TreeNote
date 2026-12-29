@@ -1,0 +1,237 @@
+import MarkdownIt from 'markdown-it';
+import type { MarkdownIt as MarkdownItInstance } from 'markdown-it';
+import hljs from 'highlight.js';
+import type Token from 'markdown-it/lib/token.mjs';
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+/** Убирает YAML-frontmatter в начале заметки (если он есть). */
+export function stripFrontmatter(content: string): string {
+  const head = content.startsWith('---\r\n') ? 5 : content.startsWith('---\n') ? 4 : 0;
+  if (head === 0) {
+    return content;
+  }
+  let offset = head;
+  while (offset <= content.length) {
+    const lineEnd = content.indexOf('\n', offset);
+    const line = lineEnd === -1 ? content.slice(offset) : content.slice(offset, lineEnd);
+    if (line.trimEnd() === '---' || line.trimEnd() === '...') {
+      return lineEnd === -1 ? '' : content.slice(lineEnd + 1);
+    }
+    if (lineEnd === -1) {
+      return content;
+    }
+    offset = lineEnd + 1;
+  }
+  return content;
+}
+
+function highlightCode(code: string, language: string): string {
+  if (language && hljs.getLanguage(language)) {
+    try {
+      return hljs.highlight(code, { language, ignoreIllegals: true }).value;
+    } catch {
+      // падать из-за подсветки нельзя — покажем код как есть
+    }
+  }
+  return escapeHtml(code);
+}
+
+type InlineRule = Parameters<MarkdownItInstance['inline']['ruler']['before']>[2];
+type CoreRule = Parameters<MarkdownItInstance['core']['ruler']['before']>[2];
+
+const highlightRule: InlineRule = (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x3d || state.src.charCodeAt(start + 1) !== 0x3d) {
+    return false;
+  }
+  const end = state.src.indexOf('==', start + 2);
+  if (end < 0 || end === start + 2) {
+    return false;
+  }
+  state.pos = end + 2;
+  if (!silent) {
+    state.push('mark_open', 'mark', 1);
+    const text = state.push('text', '', 0);
+    text.content = state.src.slice(start + 2, end);
+    state.push('mark_close', 'mark', -1);
+  }
+  return true;
+};
+
+const wikilinkRule: InlineRule = (state, silent) => {
+  const start = state.pos;
+  let bracket = start;
+  let embedded = false;
+  if (state.src.startsWith('![[', start)) {
+    embedded = true;
+    bracket = start + 1;
+  } else if (!state.src.startsWith('[[', start)) {
+    return false;
+  }
+  const end = state.src.indexOf(']]', bracket + 2);
+  if (end < 0) {
+    return false;
+  }
+  const inner = state.src.slice(bracket + 2, end);
+  if (!inner.trim() || inner.includes('\n')) {
+    return false;
+  }
+  const [beforeAlias, alias] = inner.split('|');
+  const [targetPart, headingPart] = beforeAlias.split('#');
+  const target = (targetPart ?? '').trim();
+  const heading = (headingPart ?? '').trim();
+  const display = (alias ?? '').trim() || target || heading;
+  state.pos = end + 2;
+  if (!silent) {
+    const token = state.push('wikilink', 'span', 0);
+    token.content = display;
+    token.meta = { target, embedded };
+  }
+  return true;
+};
+
+const tagRule: InlineRule = (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x23) {
+    return false;
+  }
+  const previous = start > 0 ? state.src[start - 1] : ' ';
+  if (!/[\s(]/.test(previous)) {
+    return false;
+  }
+  let end = start + 1;
+  while (end < state.src.length && /[\p{L}\p{N}_/-]/u.test(state.src[end] ?? '')) {
+    end += 1;
+  }
+  if (end === start + 1) {
+    return false;
+  }
+  state.pos = end;
+  if (!silent) {
+    const token = state.push('tag', 'span', 0);
+    token.content = state.src.slice(start, end);
+  }
+  return true;
+};
+
+const taskListRule: CoreRule = (state) => {
+  const tokens = state.tokens;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i]?.type !== 'list_item_open') {
+      continue;
+    }
+    let j = i + 1;
+    while (
+      j < tokens.length &&
+      tokens[j]?.type !== 'inline' &&
+      tokens[j]?.type !== 'list_item_close'
+    ) {
+      j += 1;
+    }
+    const inline = tokens[j];
+    if (!inline || inline.type !== 'inline') {
+      continue;
+    }
+    const match = /^\[([ xX])\]\s+/.exec(inline.content);
+    if (!match) {
+      continue;
+    }
+    inline.content = inline.content.slice(match[0].length);
+    const listItem = tokens[i];
+    if (listItem) {
+      listItem.meta = {
+        ...(listItem.meta as object | null),
+        task: match[1]?.toLowerCase() === 'x',
+      };
+    }
+  }
+};
+
+const calloutRule: CoreRule = (state) => {
+  const tokens = state.tokens;
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (tokens[i]?.type !== 'blockquote_open') {
+      continue;
+    }
+    let j = i + 1;
+    while (
+      j < tokens.length &&
+      tokens[j]?.type !== 'inline' &&
+      tokens[j]?.type !== 'blockquote_close'
+    ) {
+      j += 1;
+    }
+    const inline = tokens[j];
+    if (!inline || inline.type !== 'inline') {
+      continue;
+    }
+    const match = /^\[!([\w-]+)\][+-]?\s*(.*)(?:\n|$)/.exec(inline.content);
+    if (!match) {
+      continue;
+    }
+    const type = (match[1] ?? 'note').toLowerCase();
+    const title = (match[2] ?? '').trim() || type.charAt(0).toUpperCase() + type.slice(1);
+    inline.content = inline.content.slice(match[0].length);
+    const quote = tokens[i];
+    if (quote) {
+      quote.meta = { ...(quote.meta as object | null), callout: { type, title } };
+    }
+  }
+};
+
+function createRenderer(): MarkdownItInstance {
+  const md = new MarkdownIt({
+    html: false,
+    linkify: true,
+    breaks: false,
+    highlight: highlightCode,
+  });
+  md.inline.ruler.before('emphasis', 'highlight', highlightRule);
+  md.inline.ruler.before('link', 'wikilink', wikilinkRule);
+  md.inline.ruler.before('emphasis', 'tag', tagRule);
+  md.core.ruler.before('inline', 'task_lists', taskListRule);
+  md.core.ruler.before('inline', 'callouts', calloutRule);
+
+  md.renderer.rules.wikilink = (tokens, idx) => {
+    const token = tokens[idx];
+    const meta = (token?.meta ?? {}) as { target?: string; embedded?: boolean };
+    const cls = meta.embedded ? 'wikilink wikilink-embed' : 'wikilink';
+    return `<span class="${cls}" data-target="${escapeHtml(meta.target ?? '')}">${escapeHtml(token?.content ?? '')}</span>`;
+  };
+  md.renderer.rules.tag = (tokens, idx) => {
+    return `<span class="tag">${escapeHtml(tokens[idx]?.content ?? '')}</span>`;
+  };
+  md.renderer.rules.list_item_open = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx];
+    const meta = (token?.meta ?? null) as { task?: boolean } | null;
+    if (meta && typeof meta.task === 'boolean') {
+      return `<li class="task-item"><input class="task-checkbox" type="checkbox" disabled${meta.task ? ' checked' : ''}> `;
+    }
+    return self.renderToken(tokens, idx, options);
+  };
+  md.renderer.rules.blockquote_open = (tokens, idx, options, _env, self) => {
+    const token = tokens[idx];
+    const meta = (token?.meta ?? null) as { callout?: { type: string; title: string } } | null;
+    if (meta?.callout) {
+      return `<blockquote class="callout callout-${escapeHtml(meta.callout.type)}"><p class="callout-title">${escapeHtml(meta.callout.title)}</p>\n`;
+    }
+    return self.renderToken(tokens, idx, options);
+  };
+  return md;
+}
+
+const renderer = createRenderer();
+
+/** Рендерит Markdown заметки в безопасный HTML для режима чтения (сырой HTML отключён). */
+export function renderMarkdown(content: string): string {
+  return renderer.render(stripFrontmatter(content));
+}
+
+export type { Token };

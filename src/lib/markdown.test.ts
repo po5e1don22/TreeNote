@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+
+import { renderMarkdown, stripFrontmatter } from './markdown';
+
+describe('stripFrontmatter', () => {
+  it('removes leading YAML frontmatter only', () => {
+    expect(stripFrontmatter('---\ntags: [a]\n---\n# Заголовок\nТекст')).toBe('# Заголовок\nТекст');
+    expect(stripFrontmatter('# Заголовок\n---\nТекст')).toBe('# Заголовок\n---\nТекст');
+    expect(stripFrontmatter('---\nбез закрытия\nТекст')).toBe('---\nбез закрытия\nТекст');
+  });
+});
+
+describe('renderMarkdown', () => {
+  it('renders headings, emphasis, tables and escapes raw HTML', () => {
+    const html = renderMarkdown(
+      '# Заголовок\n\n**жирный** и *курсив*\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n<script>alert(1)</script>',
+    );
+    expect(html).toContain('<h1>Заголовок</h1>');
+    expect(html).toContain('<strong>жирный</strong>');
+    expect(html).toContain('<em>курсив</em>');
+    expect(html).toContain('<table>');
+    expect(html).not.toContain('<script>');
+  });
+
+  it('renders Obsidian-style extensions: highlight, wikilinks, tags, tasks, callouts', () => {
+    const html = renderMarkdown(
+      'Текст ==важный==, ссылка [[Идеи|мысли]], тег #работа.\n\n- [ ] задача\n- [x] сделано\n\n> [!warning] Внимание\n> осторожно',
+    );
+    expect(html).toContain('<mark>важный</mark>');
+    expect(html).toContain('class="wikilink" data-target="Идеи">мысли</span>');
+    expect(html).toContain('<span class="tag">#работа</span>');
+    expect(html).toContain('class="task-item"');
+    expect(html).toContain('type="checkbox" disabled> задача');
+    expect(html).toContain('type="checkbox" disabled checked> сделано');
+    expect(html).toContain('class="callout callout-warning"');
+    expect(html).toContain('class="callout-title">Внимание</p>');
+  });
+
+  it('highlights fenced code with language', () => {
+    const html = renderMarkdown('```js\nconst x = 1;\n```');
+    expect(html).toContain('<pre><code class="language-js">');
+    expect(html).toContain('hljs-keyword');
+  });
+});

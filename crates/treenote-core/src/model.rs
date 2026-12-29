@@ -79,7 +79,7 @@ pub struct SpaceMeta {
 #[serde(rename_all = "camelCase")]
 pub struct TabState {
     pub id: String,
-    /// `space` — граф пространства, `note` — редактор заметки.
+    /// `space` — граф пространства, `note` — редактор заметки, `branch` — ветка (заметка с потомками).
     pub kind: String,
     pub space_id: String,
     #[serde(default)]
