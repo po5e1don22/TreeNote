@@ -7,6 +7,21 @@
 //! Крейт тестируется без запуска приложения. Модули добавляются по мере
 //! прохождения этапов дорожной карты (см. `docs/ROADMAP.md`).
 
+pub mod backend;
+pub mod config;
+pub mod error;
+pub mod filenames;
+pub mod index;
+pub mod markdown;
+pub mod model;
+pub mod util;
+pub mod vault;
+pub mod watcher;
+
+pub use backend::Backend;
+pub use error::{CoreError, Result};
+pub use vault::Vault;
+
 /// Версия ядра из `Cargo.toml`.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
