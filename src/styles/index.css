@@ -64,6 +64,10 @@
 }
 
 @layer base {
+  html {
+    font-size: 17px;
+  }
+
   html,
   body,
   #root {
@@ -615,4 +619,40 @@ html[data-code-style='obsidian'] .md-rendered .code-block pre {
   background:
     radial-gradient(600px 340px at 50% 8%, var(--accent-soft), transparent 70%),
     radial-gradient(900px 500px at 50% 110%, rgb(255 255 255 / 0.035), transparent 70%);
+}
+
+/* Центрированная колонка текста (как «Readable line length» в Obsidian) */
+html[data-centered-content='true'] .cm-content {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+html[data-centered-content='true'] .md-rendered {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Блочные виджеты Live Preview: callout-блоки и блоки кода */
+.cm-live-widget {
+  margin: 0.3em 0;
+}
+.cm-live-widget .md-rendered {
+  padding: 0 !important;
+  max-width: none !important;
+  font-size: inherit !important;
+  overflow: visible;
+}
+.cm-callout-preview > blockquote.callout,
+.cm-callout-preview > details.callout {
+  margin: 0;
+}
+.cm-code-preview .code-block {
+  margin: 0;
+}
+.cm-code-widget .code-block-lang {
+  cursor: pointer;
+}
+.cm-callout-widget a {
+  cursor: pointer;
 }

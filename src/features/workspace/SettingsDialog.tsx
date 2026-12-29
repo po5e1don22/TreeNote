@@ -110,6 +110,18 @@ export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogPr
             </div>
           </div>
           <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-muted">Текст по центру</span>
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
+              <input
+                type="checkbox"
+                checked={appearance.centeredContent}
+                onChange={(event) => update({ centeredContent: event.target.checked })}
+                className="size-4 accent-[var(--accent)]"
+              />
+              {appearance.centeredContent ? 'включено' : 'выключено'}
+            </label>
+          </div>
+          <div className="flex items-center justify-between gap-3">
             <span className="text-xs text-muted">Цветное форматирование</span>
             <label className="flex cursor-pointer items-center gap-2 text-xs text-ink">
               <input
@@ -129,14 +141,14 @@ export function SettingsDialog({ settings, onChange, onClose }: SettingsDialogPr
                 onClick={() => update({ codeBlockStyle: 'obsidian' })}
                 className={chip(appearance.codeBlockStyle === 'obsidian')}
               >
-                Obsidian
+                Минималистичный
               </button>
               <button
                 type="button"
                 onClick={() => update({ codeBlockStyle: 'treenote' })}
                 className={chip(appearance.codeBlockStyle === 'treenote')}
               >
-                TreeNote
+                С рамкой
               </button>
             </div>
           </div>

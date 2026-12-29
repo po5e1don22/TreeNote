@@ -32,6 +32,7 @@ export interface AppearanceSettings {
   coloredFormatting: boolean;
   codeBlockStyle: string;
   headingFont: string;
+  centeredContent: boolean;
   sidebarCollapsed: boolean;
   propertiesCollapsed: boolean;
 }
@@ -47,6 +48,7 @@ export const DEFAULT_SETTINGS: VaultSettings = {
     coloredFormatting: true,
     codeBlockStyle: 'obsidian',
     headingFont: 'sans',
+    centeredContent: true,
     sidebarCollapsed: false,
     propertiesCollapsed: false,
   },

@@ -156,6 +156,8 @@ pub struct AppearanceSettings {
     pub code_block_style: String,
     #[serde(default = "default_heading_font")]
     pub heading_font: String,
+    #[serde(default = "default_true")]
+    pub centered_content: bool,
     #[serde(default)]
     pub sidebar_collapsed: bool,
     #[serde(default)]
@@ -186,6 +188,7 @@ impl Default for AppearanceSettings {
             colored_formatting: true,
             code_block_style: default_code_block_style(),
             heading_font: default_heading_font(),
+            centered_content: true,
             sidebar_collapsed: false,
             properties_collapsed: false,
         }
