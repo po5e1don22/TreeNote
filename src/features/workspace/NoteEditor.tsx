@@ -31,6 +31,7 @@ import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDial
 import { MarkdownEditor, type MarkdownEditorHandle } from '../editor/MarkdownEditor';
 import type { FormatAction } from '../editor/formatting';
 import { api } from '../../lib/api';
+import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
 import { registerFlusher } from '../../lib/saveFlush';
@@ -69,30 +70,6 @@ const TOOLBAR: Array<{ action: FormatAction; title: string; icon: typeof Bold }>
   { action: 'ordered-list', title: 'Нумерованный список (Ctrl+Shift+7)', icon: ListOrdered },
   { action: 'task-list', title: 'Список задач (Ctrl+Shift+9)', icon: ListChecks },
 ];
-
-async function copyToClipboard(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // ниже — запасной способ через скрытое поле
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}
 
 interface NoteEditorProps {
   tabId: string;

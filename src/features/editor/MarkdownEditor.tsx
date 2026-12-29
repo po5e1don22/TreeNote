@@ -194,6 +194,7 @@ export function MarkdownEditor({
         markdown({ base: markdownLanguage, extensions: GFM, codeLanguages: languages }),
         syntaxHighlighting(codeHighlightStyle),
         livePreview,
+        EditorView.decorations.from(livePreview),
         // Автозакрытие скобок и кавычек: «(» → «()», «[[» → «[[|]]», Backspace удаляет пустую пару.
         closeBrackets(),
         autocompletion({

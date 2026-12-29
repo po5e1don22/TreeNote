@@ -1,15 +1,10 @@
 import { syntaxTree } from '@codemirror/language';
 
 import { normalizeCalloutType } from '../../lib/callouts';
-import type { Range } from '@codemirror/state';
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  WidgetType,
-  type DecorationSet,
-  type ViewUpdate,
-} from '@codemirror/view';
+import { copyToClipboard } from '../../lib/clipboard';
+import { renderMarkdown } from '../../lib/markdown';
+import { StateField, type EditorState, type Range } from '@codemirror/state';
+import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 
 const HIDDEN = Decoration.replace({});
 const mark = (cls: string, attributes?: Record<string, string>) =>
@@ -48,6 +43,89 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+/** Callout-блок в Live Preview: выглядит как при чтении, пока курсор не внутри. */
+class CalloutWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly pos: number,
+  ) {
+    super();
+  }
+
+  eq(other: CalloutWidget): boolean {
+    return other.source === this.source && other.pos === this.pos;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-live-widget cm-callout-widget';
+    wrapper.innerHTML = `<div class="md-rendered cm-callout-preview">${renderMarkdown(this.source)}</div>`;
+    wrapper.addEventListener('mousedown', (event) => {
+      const target = event.target as HTMLElement | null;
+      // Клик по сворачиваемой стрелке/details переключает блок, остальной клик — редактирование.
+      if (target?.closest('summary') || target?.closest('a')) {
+        return;
+      }
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.focus();
+    });
+    return wrapper;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** Блок кода в Live Preview: подсветка, метка языка и копирование; клик — редактирование. */
+class CodeBlockWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly pos: number,
+  ) {
+    super();
+  }
+
+  eq(other: CodeBlockWidget): boolean {
+    return other.source === this.source && other.pos === this.pos;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-live-widget cm-code-widget';
+    wrapper.innerHTML = `<div class="md-rendered cm-code-preview">${renderMarkdown(this.source)}</div>`;
+    wrapper.addEventListener('mousedown', (event) => {
+      const target = event.target as HTMLElement | null;
+      const copyButton = target?.closest<HTMLElement>('[data-code-copy]');
+      if (copyButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        const code = wrapper.querySelector('pre code')?.textContent ?? '';
+        void copyToClipboard(code).then((ok) => {
+          if (!ok) {
+            return;
+          }
+          const original = copyButton.textContent ?? '';
+          copyButton.textContent = 'Скопировано';
+          window.setTimeout(() => {
+            copyButton.textContent = original;
+          }, 1500);
+        });
+        return;
+      }
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.focus();
+    });
+    return wrapper;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 /** Диапазоны инлайн-кода (вместе с обратными кавычками) в строке. */
 export function inlineCodeRanges(text: string): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
@@ -59,21 +137,17 @@ export function inlineCodeRanges(text: string): Array<[number, number]> {
   return ranges;
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
-  const { state } = view;
+function buildDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const items: Range<Decoration>[] = [];
 
   const cursorLines = new Set<number>();
-  // Разметка показывается на строке с курсором только у активного редактора:
-  // секции ветки без фокуса выглядят как готовый текст.
-  if (view.hasFocus) {
-    for (const range of state.selection.ranges) {
-      const first = doc.lineAt(range.from).number;
-      const last = doc.lineAt(range.to).number;
-      for (let n = first; n <= last; n += 1) {
-        cursorLines.add(n);
-      }
+  // Разметка показывается на строке с курсором.
+  for (const range of state.selection.ranges) {
+    const first = doc.lineAt(range.from).number;
+    const last = doc.lineAt(range.to).number;
+    for (let n = first; n <= last; n += 1) {
+      cursorLines.add(n);
     }
   }
   const lineActive = (pos: number) => cursorLines.has(doc.lineAt(pos).number);
@@ -126,7 +200,7 @@ function buildDecorations(view: EditorView): DecorationSet {
 
   // Разметка по синтаксическому дереву Lezer.
   const tree = syntaxTree(state);
-  for (const { from, to } of view.visibleRanges) {
+  for (const { from, to } of [{ from: 0, to: doc.length }]) {
     tree.iterate({
       from,
       to,
@@ -173,7 +247,28 @@ function buildDecorations(view: EditorView): DecorationSet {
           if (!active && codeLines.has(doc.lineAt(node.from).number)) {
             addHide(node.from, node.to);
           }
-        } else if (name === 'FencedCode' || name === 'CodeBlock') {
+        } else if (name === 'FencedCode') {
+          const first = doc.lineAt(node.from).number;
+          const last = doc.lineAt(node.to).number;
+          let anyCursor = false;
+          for (let n = first; n <= last; n += 1) {
+            if (cursorLines.has(n)) {
+              anyCursor = true;
+              break;
+            }
+          }
+          if (anyCursor) {
+            // Курсор внутри блока — показываем исходный Markdown для редактирования.
+            return false;
+          }
+          items.push(
+            Decoration.replace({
+              block: true,
+              widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
+            }).range(node.from, node.to),
+          );
+          return false;
+        } else if (name === 'CodeBlock') {
           const first = doc.lineAt(node.from).number;
           const last = doc.lineAt(node.to).number;
           for (let n = first; n <= last; n += 1) {
@@ -184,33 +279,35 @@ function buildDecorations(view: EditorView): DecorationSet {
           const first = doc.lineAt(node.from).number;
           const last = doc.lineAt(node.to).number;
           let calloutGroup: string | null = null;
+          let anyCursor = false;
           for (let n = first; n <= last; n += 1) {
             const line = doc.line(n);
-            const calloutMatch = /^(\s*>\s*)(\[!([\w-]+)\][+-]?)(.*)$/.exec(line.text);
-            if (calloutMatch) {
-              calloutGroup = normalizeCalloutType(calloutMatch[3] ?? 'note').group;
-            } else if (!/^\s*>/.test(line.text)) {
-              calloutGroup = null;
+            if (cursorLines.has(n)) {
+              anyCursor = true;
             }
-            if (!calloutGroup) {
-              addLine(line.from, 'cm-blockquote');
-              continue;
+            const match = /^\s*>\s*(?:\[!([\w-]+)\])/.exec(line.text);
+            if (match) {
+              calloutGroup = normalizeCalloutType(match[1] ?? 'note').group;
             }
-            addLine(line.from, `cm-callout cm-callout-${calloutGroup}`);
-            if (calloutMatch && !cursorLines.has(n)) {
-              const markerStart = line.from + (calloutMatch[1] ?? '').length;
-              const markerEnd = markerStart + (calloutMatch[2] ?? '').length;
-              addHide(markerStart, markerEnd);
-              const titleStart = markerEnd;
-              const titleEnd = line.to;
-              if (
-                line.text
-                  .slice((calloutMatch[1] ?? '').length + (calloutMatch[2] ?? '').length)
-                  .trim()
-              ) {
-                addMark(titleStart, titleEnd, 'cm-callout-title');
+          }
+          if (calloutGroup) {
+            if (anyCursor) {
+              // Курсор внутри callout — показываем исходную разметку.
+              for (let n = first; n <= last; n += 1) {
+                addLine(doc.line(n).from, `cm-callout cm-callout-${calloutGroup}`);
               }
+            } else {
+              items.push(
+                Decoration.replace({
+                  block: true,
+                  widget: new CalloutWidget(doc.sliceString(node.from, node.to), node.from),
+                }).range(node.from, node.to),
+              );
             }
+            return false;
+          }
+          for (let n = first; n <= last; n += 1) {
+            addLine(doc.line(n).from, 'cm-blockquote');
           }
         } else if (name === 'QuoteMark') {
           if (!active) {
@@ -241,8 +338,8 @@ function buildDecorations(view: EditorView): DecorationSet {
   }
 
   // Расширения в духе Obsidian и обычные ссылки — по строкам вьюпорта.
-  const firstVisible = doc.lineAt(view.viewport.from).number;
-  const lastVisible = doc.lineAt(view.viewport.to).number;
+  const firstVisible = 1;
+  const lastVisible = doc.lines;
   for (let n = firstVisible; n <= lastVisible; n += 1) {
     const line = doc.line(n);
     if (frontmatterLines.has(n) || codeLines.has(n)) {
@@ -341,24 +438,14 @@ function buildDecorations(view: EditorView): DecorationSet {
 }
 
 /** Расширение CodeMirror: Live Preview — прячет разметку, показывая её на строке с курсором. */
-export const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
-    }
-
-    update(update: ViewUpdate) {
-      if (
-        update.docChanged ||
-        update.viewportChanged ||
-        update.selectionSet ||
-        update.focusChanged
-      ) {
-        this.decorations = buildDecorations(update.view);
-      }
-    }
+export const livePreview = StateField.define<DecorationSet>({
+  create(state) {
+    return buildDecorations(state);
   },
-  { decorations: (plugin) => plugin.decorations },
-);
+  update(decorations, tr) {
+    if (tr.docChanged || tr.selection || tr.reconfigured) {
+      return buildDecorations(tr.state);
+    }
+    return decorations;
+  },
+});

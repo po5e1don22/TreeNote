@@ -64,6 +64,10 @@
 }
 
 @layer base {
+  html {
+    font-size: 17px;
+  }
+
   html,
   body,
   #root {
@@ -330,8 +334,17 @@
   background: color-mix(in srgb, var(--callout-color) 13%, transparent);
   border-left: 3px solid var(--callout-color);
   border-radius: 0 10px 10px 0;
-  padding: 10px 14px;
+  padding: 7px 14px 8px;
   color: var(--ink);
+  line-height: 1.6;
+}
+.md-rendered blockquote.callout > p:not(.callout-title),
+.md-rendered details.callout > p:not(.callout-title) {
+  margin: 0.2em 0 0;
+}
+.md-rendered blockquote.callout > p:last-child,
+.md-rendered details.callout > p:last-child {
+  margin-bottom: 0;
 }
 .md-rendered details.callout > summary {
   cursor: pointer;
@@ -353,9 +366,10 @@
 .md-rendered .callout-title {
   display: flex;
   align-items: center;
-  gap: 0.5em;
-  margin: 0 0 0.4em;
+  gap: 0.45em;
+  margin: 0;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--callout-color);
 }
 .md-rendered details.callout > summary.callout-title {
@@ -365,8 +379,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.45em;
-  height: 1.45em;
+  width: 1.35em;
+  height: 1.35em;
   border-radius: 999px;
   background: color-mix(in srgb, var(--callout-color) 22%, transparent);
   font-size: 0.78em;
@@ -615,4 +629,40 @@ html[data-code-style='obsidian'] .md-rendered .code-block pre {
   background:
     radial-gradient(600px 340px at 50% 8%, var(--accent-soft), transparent 70%),
     radial-gradient(900px 500px at 50% 110%, rgb(255 255 255 / 0.035), transparent 70%);
+}
+
+/* Центрированная колонка текста (как «Readable line length» в Obsidian) */
+html[data-centered-content='true'] .cm-content {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+html[data-centered-content='true'] .md-rendered {
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* Блочные виджеты Live Preview: callout-блоки и блоки кода */
+.cm-live-widget {
+  margin: 0.3em 0;
+}
+.cm-live-widget .md-rendered {
+  padding: 0 !important;
+  max-width: none !important;
+  font-size: inherit !important;
+  overflow: visible;
+}
+.cm-callout-preview > blockquote.callout,
+.cm-callout-preview > details.callout {
+  margin: 0;
+}
+.cm-code-preview .code-block {
+  margin: 0;
+}
+.cm-code-widget .code-block-lang {
+  cursor: pointer;
+}
+.cm-callout-widget a {
+  cursor: pointer;
 }
