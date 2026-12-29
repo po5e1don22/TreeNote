@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use treenote_core::error::CoreError;
-use treenote_core::model::UiState;
+use treenote_core::model::{CardPosition, TabState, UiState};
 use treenote_core::Vault;
 
 fn open_vault(dir: &Path) -> Vault {
@@ -474,21 +474,21 @@ fn ui_state_is_validated_and_persisted() {
     let space = vault.create_space("Inbox").unwrap();
     let note = vault.create_note(&space.id, "Заметка", None).unwrap();
 
+    let ui = |space: Option<String>, note: Option<String>| UiState {
+        active_space_id: space,
+        active_note_path: note,
+        ..UiState::default()
+    };
+
     let saved = vault
-        .set_ui_state(UiState {
-            active_space_id: Some(space.id.clone()),
-            active_note_path: Some(note.path.clone()),
-        })
+        .set_ui_state(ui(Some(space.id.clone()), Some(note.path.clone())))
         .unwrap();
     assert_eq!(saved.active_note_path.as_deref(), Some("Заметка.md"));
     assert!(dir.path().join(".treenote/ui.json").is_file());
 
     // Несуществующая заметка сбрасывается, пространство остаётся.
     let sanitized = vault
-        .set_ui_state(UiState {
-            active_space_id: Some(space.id.clone()),
-            active_note_path: Some("Нет такой.md".into()),
-        })
+        .set_ui_state(ui(Some(space.id.clone()), Some("Нет такой.md".into())))
         .unwrap();
     assert_eq!(
         sanitized.active_space_id.as_deref(),
@@ -498,18 +498,12 @@ fn ui_state_is_validated_and_persisted() {
 
     // Несуществующее пространство сбрасывает всё.
     let cleared = vault
-        .set_ui_state(UiState {
-            active_space_id: Some("нет-такого".into()),
-            active_note_path: Some(note.path.clone()),
-        })
+        .set_ui_state(ui(Some("нет-такого".into()), Some(note.path.clone())))
         .unwrap();
     assert_eq!(cleared, UiState::default());
 
     vault
-        .set_ui_state(UiState {
-            active_space_id: Some(space.id.clone()),
-            active_note_path: Some(note.path.clone()),
-        })
+        .set_ui_state(ui(Some(space.id.clone()), Some(note.path.clone())))
         .unwrap();
     drop(vault);
     let reopened = open_vault(dir.path());
@@ -518,8 +512,310 @@ fn ui_state_is_validated_and_persisted() {
         UiState {
             active_space_id: Some(space.id),
             active_note_path: Some("Заметка.md".into()),
+            ..UiState::default()
         }
     );
+}
+
+#[test]
+fn layout_metadata_groups_favorites_and_links_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+    let a = vault.create_note(&space.id, "Альфа", None).unwrap();
+    let b = vault.create_note(&space.id, "Бета", None).unwrap();
+    let c = vault
+        .create_note(&space.id, "Гамма", Some(a.path.clone()))
+        .unwrap();
+
+    // Цвета: ключи палитры, None сбрасывает; мусор отклоняется.
+    vault
+        .set_note_color(&space.id, &a.path, Some("amber".into()))
+        .unwrap();
+    assert!(vault
+        .set_note_color(&space.id, &a.path, Some("neon".into()))
+        .is_err());
+    vault.set_note_color(&space.id, &a.path, None).unwrap();
+
+    // Свёрнутость, развёрнутость, размеры и позиции.
+    vault.set_note_collapsed(&space.id, &c.path, true).unwrap();
+    vault.set_note_expanded(&space.id, &b.path, true).unwrap();
+    vault
+        .set_note_size(&space.id, &b.path, Some(420.0), Some(360.0))
+        .unwrap();
+    assert!(vault
+        .set_note_size(&space.id, &b.path, Some(f64::NAN), None)
+        .is_err());
+    vault
+        .set_note_positions(
+            &space.id,
+            vec![
+                CardPosition {
+                    path: a.path.clone(),
+                    x: 10.0,
+                    y: 20.0,
+                },
+                CardPosition {
+                    path: b.path.clone(),
+                    x: 300.0,
+                    y: -40.0,
+                },
+            ],
+        )
+        .unwrap();
+    assert!(vault
+        .set_note_positions(
+            &space.id,
+            vec![CardPosition {
+                path: "нет.md".into(),
+                x: 0.0,
+                y: 0.0
+            }]
+        )
+        .is_err());
+
+    // Свёрнутая развёрнутая карточка теряет ручные размеры.
+    vault.set_note_expanded(&space.id, &b.path, false).unwrap();
+
+    let notes = vault.list_notes(&space.id).unwrap();
+    let alpha = notes.iter().find(|n| n.path == a.path).unwrap();
+    assert_eq!((alpha.x, alpha.y), (Some(10.0), Some(20.0)));
+    assert_eq!(alpha.color, None);
+    let beta = notes.iter().find(|n| n.path == b.path).unwrap();
+    assert!(!beta.expanded);
+    assert_eq!((beta.width, beta.height), (None, None));
+    assert_eq!((beta.x, beta.y), (Some(300.0), Some(-40.0)));
+    let gamma = notes.iter().find(|n| n.path == c.path).unwrap();
+    assert!(gamma.collapsed);
+
+    // Группы: создание, состав, переименование, цвет, размер, удаление.
+    let group = vault
+        .create_group(
+            &space.id,
+            "  Важное  ",
+            Some("blue".into()),
+            0.0,
+            0.0,
+            400.0,
+            300.0,
+            vec![a.path.clone(), b.path.clone()],
+        )
+        .unwrap();
+    assert_eq!(group.label, "Важное");
+    vault
+        .set_group_rect(&space.id, &group.id, 10.0, 10.0, 500.0, 320.0)
+        .unwrap();
+    vault.rename_group(&space.id, &group.id, "Срочное").unwrap();
+    vault
+        .set_group_color(&space.id, &group.id, Some("red".into()))
+        .unwrap();
+    vault
+        .add_cards_to_group(&space.id, &group.id, vec![c.path.clone()])
+        .unwrap();
+    vault.remove_card_from_group(&space.id, &c.path).unwrap();
+
+    let groups = vault.list_groups(&space.id).unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].label, "Срочное");
+    assert_eq!(groups[0].color.as_deref(), Some("red"));
+    assert_eq!((groups[0].x, groups[0].width), (10.0, 500.0));
+    let members: Vec<Option<String>> = vault
+        .list_notes(&space.id)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.group_id)
+        .collect();
+    assert_eq!(members.iter().filter(|m| m.is_some()).count(), 2);
+
+    // Удаление группы не трогает карточки.
+    vault.delete_group(&space.id, &group.id).unwrap();
+    assert!(vault.list_groups(&space.id).unwrap().is_empty());
+    assert!(vault
+        .list_notes(&space.id)
+        .unwrap()
+        .iter()
+        .all(|n| n.group_id.is_none()));
+    assert!(vault.delete_group(&space.id, &group.id).is_err());
+
+    // Избранное.
+    assert!(vault.toggle_favorite(&space.id, &a.path).unwrap());
+    let favorites = vault.list_favorites();
+    assert_eq!(favorites.len(), 1);
+    assert_eq!(favorites[0].title, "Альфа");
+    assert!(!vault.toggle_favorite(&space.id, &a.path).unwrap());
+    assert!(vault.list_favorites().is_empty());
+
+    // Вики-ссылки: разрешаются по заголовку без учёта регистра, самоссылки и неизвестные пропускаются.
+    let d = vault.create_note(&space.id, "Ссылки", None).unwrap();
+    let doc = vault.get_note(&space.id, &d.path).unwrap();
+    vault
+        .save_note(
+            &space.id,
+            &d.path,
+            "См. [[альфа]], [[Альфа|он же]], ![[Бета]] и [[Неизвестно]] и [[Ссылки]].",
+            Some(&doc.base_hash),
+        )
+        .unwrap();
+    // Две ссылки на одну цель схлопываются в одно ребро.
+    let links = vault.list_links(&space.id).unwrap();
+    assert_eq!(links.len(), 2);
+    assert!(links.iter().any(|l| l.target == a.path && !l.embedded));
+    assert!(links.iter().any(|l| l.target == b.path && l.embedded));
+    assert!(links.iter().all(|l| l.source == d.path));
+
+    // Авто-раскладка очищает ручные позиции, но не трогает размеры и группы.
+    vault.reset_layout(&space.id).unwrap();
+    assert!(vault
+        .list_notes(&space.id)
+        .unwrap()
+        .iter()
+        .all(|n| n.x.is_none() && n.y.is_none()));
+}
+
+#[test]
+fn duplicate_and_move_note_keep_tree_consistent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+    let root_a = vault.create_note(&space.id, "Корень А", None).unwrap();
+    let root_b = vault.create_note(&space.id, "Корень Б", None).unwrap();
+    let child = vault
+        .create_note(&space.id, "Ребёнок", Some(root_a.path.clone()))
+        .unwrap();
+    let grandchild = vault
+        .create_note(&space.id, "Внук", Some(child.path.clone()))
+        .unwrap();
+
+    // Дубликат встаёт сразу после оригинала и копирует содержимое.
+    let doc = vault.get_note(&space.id, &root_a.path).unwrap();
+    vault
+        .save_note(
+            &space.id,
+            &root_a.path,
+            "текст для копии",
+            Some(&doc.base_hash),
+        )
+        .unwrap();
+    let copy = vault.duplicate_note(&space.id, &root_a.path).unwrap();
+    assert_eq!(copy.title, "Корень А (копия)");
+    assert_eq!(copy.parent, None);
+    assert_eq!(
+        vault.get_note(&space.id, &copy.path).unwrap().content,
+        "текст для копии"
+    );
+    let notes = vault.list_notes(&space.id).unwrap();
+    let root_order = |path: &str| notes.iter().find(|n| n.path == path).unwrap().order;
+    assert!(root_order(&copy.path) > root_order(&root_a.path));
+    assert!(root_order(&copy.path) < root_order(&root_b.path));
+    assert_eq!(copy.x, None);
+
+    // Перемещение: нельзя внутрь собственного поддерева или к самому себе.
+    assert!(vault
+        .move_note(&space.id, &root_a.path, Some(grandchild.path.clone()), None)
+        .is_err());
+    assert!(vault
+        .move_note(&space.id, &root_a.path, Some(root_a.path.clone()), None)
+        .is_err());
+    assert!(vault
+        .move_note(&space.id, &root_a.path, Some("нет.md".into()), None)
+        .is_err());
+
+    // Перемещение ребёнка в корень и смена порядка среди соседей.
+    vault
+        .move_note(&space.id, &child.path, None, Some(0))
+        .unwrap();
+    let notes = vault.list_notes(&space.id).unwrap();
+    let child_meta = notes.iter().find(|n| n.path == child.path).unwrap();
+    assert_eq!(child_meta.parent, None);
+    assert_eq!(child_meta.order, 0);
+    // Внук остался под своим родителем.
+    let grandchild_meta = notes.iter().find(|n| n.path == grandchild.path).unwrap();
+    assert_eq!(grandchild_meta.parent.as_deref(), Some(child.path.as_str()));
+
+    // Перемещение в конец списка корня.
+    vault
+        .move_note(&space.id, &root_a.path, None, None)
+        .unwrap();
+    let notes = vault.list_notes(&space.id).unwrap();
+    let root_orders: Vec<i64> = {
+        let mut roots: Vec<&treenote_core::model::NoteSummary> =
+            notes.iter().filter(|n| n.parent.is_none()).collect();
+        roots.sort_by_key(|n| n.order);
+        roots.iter().map(|n| n.order).collect()
+    };
+    assert_eq!(root_orders, vec![0, 1, 2, 3]);
+}
+
+#[test]
+fn tabs_in_ui_state_are_validated_and_updated_on_rename_and_delete() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+    let other = vault.create_space("Работа").unwrap();
+    let note = vault.create_note(&space.id, "Заметка", None).unwrap();
+
+    let tabs = vec![
+        TabState {
+            id: "t1".into(),
+            kind: "space".into(),
+            space_id: space.id.clone(),
+            note_path: None,
+        },
+        TabState {
+            id: "t2".into(),
+            kind: "note".into(),
+            space_id: space.id.clone(),
+            note_path: Some(note.path.clone()),
+        },
+        TabState {
+            id: "t3".into(),
+            kind: "note".into(),
+            space_id: space.id.clone(),
+            note_path: Some("Нет.md".into()),
+        },
+        TabState {
+            id: "t4".into(),
+            kind: "space".into(),
+            space_id: "нет-пространства".into(),
+            note_path: None,
+        },
+        TabState {
+            id: "t1".into(),
+            kind: "note".into(),
+            space_id: other.id.clone(),
+            note_path: None,
+        },
+    ];
+    let saved = vault
+        .set_ui_state(UiState {
+            tabs,
+            active_tab_id: Some("t2".into()),
+            ..UiState::default()
+        })
+        .unwrap();
+    assert_eq!(saved.tabs.len(), 2);
+    assert_eq!(saved.active_tab_id.as_deref(), Some("t2"));
+
+    // Переименование заметки обновляет путь во вкладке.
+    vault
+        .rename_note(&space.id, &note.path, "Новое имя")
+        .unwrap();
+    let state = vault.ui_state();
+    let note_tab = state.tabs.iter().find(|t| t.id == "t2").unwrap();
+    assert_eq!(note_tab.note_path.as_deref(), Some("Новое имя.md"));
+
+    // Удаление заметки закрывает её вкладку, активной становится оставшаяся.
+    vault.delete_note(&space.id, "Новое имя.md").unwrap();
+    let state = vault.ui_state();
+    assert_eq!(state.tabs.len(), 1);
+    assert_eq!(state.tabs[0].id, "t1");
+    assert_eq!(state.active_tab_id.as_deref(), Some("t1"));
+
+    // Удаление пространства закрывает все его вкладки.
+    vault.delete_space(&space.id).unwrap();
+    let state = vault.ui_state();
+    assert!(state.tabs.is_empty());
+    assert_eq!(state.active_tab_id, None);
 }
 
 #[test]

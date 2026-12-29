@@ -22,6 +22,7 @@ export function Modal({ title, onClose, children, widthClass = 'max-w-md' }: Mod
 
   return (
     <div
+      data-modal-backdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {

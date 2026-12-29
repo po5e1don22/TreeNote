@@ -31,8 +31,53 @@ export interface NoteSummary {
   parent: string | null;
   order: number;
   color: string | null;
+  collapsed: boolean;
+  expanded: boolean;
+  width: number | null;
+  height: number | null;
+  x: number | null;
+  y: number | null;
+  groupId: string | null;
+  favorite: boolean;
   excerpt: string;
+  preview: string;
   modifiedAt: number;
+}
+
+export interface GroupMeta {
+  id: string;
+  label: string;
+  color: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface CardPosition {
+  path: string;
+  x: number;
+  y: number;
+}
+
+export interface LinkInfo {
+  source: string;
+  target: string;
+  embedded: boolean;
+}
+
+export interface FavoriteNoteInfo {
+  spaceId: string;
+  spaceName: string;
+  path: string;
+  title: string;
+}
+
+export interface TabState {
+  id: string;
+  kind: 'space' | 'note';
+  spaceId: string;
+  notePath: string | null;
 }
 
 export interface NoteDocument {
@@ -77,6 +122,8 @@ export interface RestoreResult {
 export interface UiState {
   activeSpaceId: string | null;
   activeNotePath: string | null;
+  tabs: TabState[];
+  activeTabId: string | null;
 }
 
 export interface SyncReport {

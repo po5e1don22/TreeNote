@@ -21,6 +21,11 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // Императивный граф и загрузка данных в эффектах осознанно работают с refs
+      // и обновляют состояние после асинхронных вызовов — эти два правила компилятора
+      // React для такого кода дают ложные срабатывания.
+      'react-hooks/set-state-in-effect': 'off',
+      'react-hooks/refs': 'off',
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     },
   },

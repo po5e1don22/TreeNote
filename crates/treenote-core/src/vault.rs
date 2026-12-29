@@ -186,6 +186,7 @@ impl Vault {
                         created_at: now,
                         updated_at: now,
                         notes: BTreeMap::new(),
+                        groups: Vec::new(),
                     };
                     next_position += 1;
                     Self::write_space_meta(&self.meta_dir, &meta)?;
@@ -305,8 +306,12 @@ impl Vault {
             }
         }
 
-        // Родители, которых больше нет (или цикл).
+        // Родители, которых больше нет (или цикл), и ссылки на несуществующие группы.
         break_bad_parents(&mut space.notes, &mut meta_dirty, &mut changed);
+        if sanitize_groups(space) {
+            meta_dirty = true;
+            changed = true;
+        }
 
         // Актуализируем индекс по хешам файлов.
         for path in &disk_notes {
@@ -376,6 +381,7 @@ impl Vault {
             created_at: now,
             updated_at: now,
             notes: BTreeMap::new(),
+            groups: Vec::new(),
         };
         Self::write_space_meta(&self.meta_dir, &meta)?;
         self.index.upsert_space(&meta.id, &meta.name)?;
@@ -459,11 +465,16 @@ impl Vault {
                 .join(format!("{}.json", meta.id)),
         );
         self.spaces.remove(idx);
+        let tabs_before = self.ui.tabs.len();
+        self.ui.tabs.retain(|tab| tab.space_id != space_id);
+        if self.ui.tabs.len() != tabs_before {
+            self.fix_active_tab();
+        }
         if self.ui.active_space_id.as_deref() == Some(space_id) {
             self.ui.active_space_id = None;
             self.ui.active_note_path = None;
-            let _ = self.save_ui();
         }
+        let _ = self.save_ui();
         Ok(DeleteResult {
             entry_id,
             deleted_count: meta.notes.len(),
@@ -694,12 +705,17 @@ impl Vault {
         self.spaces[idx].updated_at = now_ms();
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
 
+        for tab in &mut self.ui.tabs {
+            if tab.space_id == space_id && tab.note_path.as_deref() == Some(path) {
+                tab.note_path = Some(new_path.clone());
+            }
+        }
         if self.ui.active_space_id.as_deref() == Some(space_id)
             && self.ui.active_note_path.as_deref() == Some(path)
         {
             self.ui.active_note_path = Some(new_path.clone());
-            let _ = self.save_ui();
         }
+        let _ = self.save_ui();
 
         let note = self.get_note(space_id, &new_path)?;
         Ok(RenameResult {
@@ -788,14 +804,26 @@ impl Vault {
         }
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
 
+        let tabs_before = self.ui.tabs.len();
+        self.ui.tabs.retain(|tab| {
+            !(tab.space_id == space_id
+                && tab
+                    .note_path
+                    .as_deref()
+                    .map(|p| to_delete.contains(p))
+                    .unwrap_or(false))
+        });
+        if self.ui.tabs.len() != tabs_before {
+            self.fix_active_tab();
+        }
         if self.ui.active_space_id.as_deref() == Some(space_id) {
             if let Some(active) = &self.ui.active_note_path {
                 if to_delete.contains(active) {
                     self.ui.active_note_path = None;
-                    let _ = self.save_ui();
                 }
             }
         }
+        let _ = self.save_ui();
 
         Ok(DeleteResult {
             entry_id,
@@ -889,6 +917,7 @@ impl Vault {
             created_at: now,
             updated_at: now,
             notes: BTreeMap::new(),
+            groups: Vec::new(),
         });
         if self.spaces.iter().any(|s| s.id == meta.id) {
             meta.id = Uuid::new_v4().to_string();
@@ -982,6 +1011,7 @@ impl Vault {
         }
 
         let restored_paths: Vec<String> = mapping.values().cloned().collect();
+        sanitize_groups(&mut self.spaces[idx]);
         let mut indexed = Vec::new();
         for path in &restored_paths {
             let full = dir.join(path);
@@ -1044,9 +1074,576 @@ impl Vault {
                 ui.active_note_path = None;
             }
         }
+
+        // Вкладки: оставляем только ссылающиеся на существующие пространства и заметки.
+        let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut valid_tabs: Vec<TabState> = Vec::new();
+        for tab in ui.tabs.drain(..) {
+            if tab.id.is_empty() || !seen_ids.insert(tab.id.clone()) {
+                continue;
+            }
+            let Some(space) = self.spaces.iter().find(|s| s.id == tab.space_id) else {
+                continue;
+            };
+            match tab.kind.as_str() {
+                "space" => valid_tabs.push(TabState {
+                    note_path: None,
+                    ..tab
+                }),
+                "note" => {
+                    let exists = tab
+                        .note_path
+                        .as_deref()
+                        .map(|p| space.notes.contains_key(p))
+                        .unwrap_or(false);
+                    if exists {
+                        valid_tabs.push(tab);
+                    }
+                }
+                _ => {}
+            }
+        }
+        ui.tabs = valid_tabs;
+        if let Some(active) = &ui.active_tab_id {
+            if !ui.tabs.iter().any(|tab| &tab.id == active) {
+                ui.active_tab_id = None;
+            }
+        }
+        if ui.active_tab_id.is_none() {
+            ui.active_tab_id = ui.tabs.first().map(|tab| tab.id.clone());
+        }
+
         self.ui = ui.clone();
         self.save_ui()?;
         Ok(ui)
+    }
+
+    // ───────────────────────── Раскладка, цвета, избранное ─────────────────────────
+
+    pub fn list_groups(&self, space_id: &str) -> Result<Vec<GroupMeta>> {
+        Ok(self.space_by_id(space_id)?.groups.clone())
+    }
+
+    pub fn set_note_color(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        color: Option<String>,
+    ) -> Result<()> {
+        let color = normalize_color(color)?;
+        self.update_note_meta(space_id, path, move |meta| {
+            meta.color = color;
+            Ok(())
+        })
+    }
+
+    pub fn set_note_collapsed(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        collapsed: bool,
+    ) -> Result<()> {
+        self.update_note_meta(space_id, path, move |meta| {
+            meta.collapsed = collapsed;
+            Ok(())
+        })
+    }
+
+    pub fn set_note_expanded(&mut self, space_id: &str, path: &str, expanded: bool) -> Result<()> {
+        self.update_note_meta(space_id, path, move |meta| {
+            meta.expanded = expanded;
+            if !expanded {
+                // Свёрнутая карточка возвращается к обычным размерам.
+                meta.width = None;
+                meta.height = None;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_note_size(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        width: Option<f64>,
+        height: Option<f64>,
+    ) -> Result<()> {
+        let width = validate_dimension(width, "ширина", 180.0, 2400.0)?;
+        let height = validate_dimension(height, "высота", 60.0, 2400.0)?;
+        self.update_note_meta(space_id, path, move |meta| {
+            meta.width = width;
+            meta.height = height;
+            Ok(())
+        })
+    }
+
+    /// Пакетно сохраняет ручные позиции карточек.
+    pub fn set_note_positions(
+        &mut self,
+        space_id: &str,
+        positions: Vec<CardPosition>,
+    ) -> Result<()> {
+        let idx = self.space_index(space_id)?;
+        for position in &positions {
+            if !self.spaces[idx].notes.contains_key(&position.path) {
+                return Err(CoreError::NotFound(format!("заметка {}", position.path)));
+            }
+            validate_coordinate(position.x, "x")?;
+            validate_coordinate(position.y, "y")?;
+        }
+        {
+            let space = &mut self.spaces[idx];
+            for position in positions {
+                if let Some(meta) = space.notes.get_mut(&position.path) {
+                    meta.x = Some(position.x);
+                    meta.y = Some(position.y);
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    /// Авто-раскладка: очищает ручные позиции карточек (группы и размеры остаются).
+    pub fn reset_layout(&mut self, space_id: &str) -> Result<()> {
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            for meta in space.notes.values_mut() {
+                meta.x = None;
+                meta.y = None;
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    /// Переключает избранное и возвращает новое значение.
+    pub fn toggle_favorite(&mut self, space_id: &str, path: &str) -> Result<bool> {
+        let idx = self.space_index(space_id)?;
+        let favorite = {
+            let space = &mut self.spaces[idx];
+            let meta = space
+                .notes
+                .get_mut(path)
+                .ok_or_else(|| CoreError::NotFound(format!("заметка {path}")))?;
+            meta.favorite = !meta.favorite;
+            space.updated_at = now_ms();
+            meta.favorite
+        };
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        Ok(favorite)
+    }
+
+    pub fn list_favorites(&self) -> Vec<FavoriteNoteInfo> {
+        let mut favorites = Vec::new();
+        for space in &self.spaces {
+            for (path, meta) in &space.notes {
+                if meta.favorite {
+                    favorites.push(FavoriteNoteInfo {
+                        space_id: space.id.clone(),
+                        space_name: space.name.clone(),
+                        path: path.clone(),
+                        title: note_title(path),
+                    });
+                }
+            }
+        }
+        favorites.sort_by(|a, b| {
+            a.space_name
+                .to_lowercase()
+                .cmp(&b.space_name.to_lowercase())
+                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+        });
+        favorites
+    }
+
+    /// Разрешённые вики-ссылки пространства (для пунктирных рёбер графа).
+    pub fn list_links(&self, space_id: &str) -> Result<Vec<LinkInfo>> {
+        let space = self.space_by_id(space_id)?;
+        let dir = self.root.join(&space.name);
+        // Заголовок в нижнем регистре → путь; при совпадении берём первую по алфавиту.
+        let mut by_title: BTreeMap<String, String> = BTreeMap::new();
+        for path in space.notes.keys() {
+            by_title
+                .entry(note_title(path).to_lowercase())
+                .or_insert_with(|| path.clone());
+        }
+        let mut links: Vec<LinkInfo> = Vec::new();
+        for path in space.notes.keys() {
+            let full = dir.join(path);
+            let Ok(content) = read_text_lossy(&full) else {
+                continue;
+            };
+            for link in crate::markdown::wiki_links(&content) {
+                let Some(target) = by_title.get(&link.target.to_lowercase()) else {
+                    continue;
+                };
+                if target == path {
+                    continue;
+                }
+                links.push(LinkInfo {
+                    source: path.clone(),
+                    target: target.clone(),
+                    embedded: link.embedded,
+                });
+            }
+        }
+        links.sort_by(|a, b| {
+            a.source
+                .cmp(&b.source)
+                .then_with(|| a.target.cmp(&b.target))
+                .then_with(|| a.embedded.cmp(&b.embedded))
+        });
+        links.dedup_by(|a, b| {
+            a.source == b.source && a.target == b.target && a.embedded == b.embedded
+        });
+        Ok(links)
+    }
+
+    // ───────────────────────── Дублирование и перемещение ─────────────────────────
+
+    /// Создаёт копию заметки сразу после неё среди соседей.
+    pub fn duplicate_note(&mut self, space_id: &str, path: &str) -> Result<NoteSummary> {
+        validate_note_path(path)?;
+        let idx = self.space_index(space_id)?;
+        let source_meta = self.spaces[idx]
+            .notes
+            .get(path)
+            .cloned()
+            .ok_or_else(|| CoreError::NotFound(format!("заметка {path}")))?;
+        let dir = self.root.join(&self.spaces[idx].name);
+        let desired = format!("{} (копия)", note_title(path));
+        let new_title = unique_note_title(&dir, &desired, None)?;
+        let new_path = format!("{new_title}.md");
+        let bytes = read_file_bytes(&dir.join(path), path)?;
+        write_atomic(&dir.join(&new_path), &bytes)?;
+        let content = String::from_utf8_lossy(&bytes).into_owned();
+        let mtime = file_mtime_ms(&dir.join(&new_path));
+        self.index_note_content(space_id, &new_path, &content, mtime)?;
+
+        let group_exists = source_meta
+            .group_id
+            .as_ref()
+            .map(|group_id| self.spaces[idx].groups.iter().any(|g| &g.id == group_id))
+            .unwrap_or(false);
+        {
+            let space = &mut self.spaces[idx];
+            let insert_order = source_meta.order.saturating_add(1);
+            for (key, meta) in space.notes.iter_mut() {
+                if key != path && meta.parent == source_meta.parent && meta.order >= insert_order {
+                    meta.order = meta.order.saturating_add(1);
+                }
+            }
+            space.notes.insert(
+                new_path.clone(),
+                NoteMeta {
+                    parent: source_meta.parent.clone(),
+                    order: insert_order,
+                    color: source_meta.color.clone(),
+                    collapsed: false,
+                    expanded: source_meta.expanded,
+                    width: source_meta.width,
+                    height: source_meta.height,
+                    x: None,
+                    y: None,
+                    group_id: if group_exists {
+                        source_meta.group_id.clone()
+                    } else {
+                        None
+                    },
+                    favorite: false,
+                },
+            );
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        self.note_summary(space_id, &new_path)
+    }
+
+    /// Перемещает заметку к другому родителю и/или меняет порядок среди соседей.
+    pub fn move_note(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        new_parent: Option<String>,
+        index: Option<i64>,
+    ) -> Result<NoteSummary> {
+        validate_note_path(path)?;
+        let idx = self.space_index(space_id)?;
+        if !self.spaces[idx].notes.contains_key(path) {
+            return Err(CoreError::NotFound(format!("заметка {path}")));
+        }
+        if let Some(parent) = &new_parent {
+            if parent == path {
+                return Err(CoreError::InvalidInput(
+                    "нельзя сделать заметку родителем самой себя".into(),
+                ));
+            }
+            if !self.spaces[idx].notes.contains_key(parent) {
+                return Err(CoreError::NotFound(format!("заметка {parent}")));
+            }
+            // Проверяем, что новый родитель не находится внутри поддерева перемещаемой заметки.
+            let mut cursor = Some(parent.clone());
+            while let Some(current) = cursor {
+                if current == path {
+                    return Err(CoreError::InvalidInput(
+                        "нельзя переместить заметку внутрь её собственного поддерева".into(),
+                    ));
+                }
+                cursor = self.spaces[idx]
+                    .notes
+                    .get(&current)
+                    .and_then(|meta| meta.parent.clone());
+            }
+        }
+
+        {
+            let space = &mut self.spaces[idx];
+            let old_parent = space.notes[path].parent.clone();
+            let mut keys: Vec<String> = space.notes.keys().cloned().collect();
+
+            // Убираем заметку из списка старых соседей и перенумеровываем их.
+            keys.retain(|key| key != path);
+            let mut old_siblings: Vec<String> = keys
+                .iter()
+                .filter(|key| space.notes[*key].parent == old_parent)
+                .cloned()
+                .collect();
+            old_siblings.sort_by(|a, b| {
+                space.notes[a]
+                    .order
+                    .cmp(&space.notes[b].order)
+                    .then_with(|| a.cmp(b))
+            });
+            for (i, key) in old_siblings.iter().enumerate() {
+                space.notes.get_mut(key).expect("ключ из списка").order = i as i64;
+            }
+
+            // Вставляем в список новых соседей.
+            let mut new_siblings: Vec<String> = keys
+                .iter()
+                .filter(|key| space.notes[*key].parent == new_parent)
+                .cloned()
+                .collect();
+            new_siblings.sort_by(|a, b| {
+                space.notes[a]
+                    .order
+                    .cmp(&space.notes[b].order)
+                    .then_with(|| a.cmp(b))
+            });
+            let insert_at = index
+                .map(|i| i.clamp(0, new_siblings.len() as i64) as usize)
+                .unwrap_or(new_siblings.len());
+            new_siblings.insert(insert_at, path.to_string());
+            for (i, key) in new_siblings.iter().enumerate() {
+                let meta = space.notes.get_mut(key).expect("ключ из списка");
+                meta.order = i as i64;
+                if key == path {
+                    meta.parent = new_parent.clone();
+                    meta.order = i as i64;
+                    // На новом месте карточка встаёт по авто-раскладке.
+                    meta.x = None;
+                    meta.y = None;
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        self.note_summary(space_id, path)
+    }
+
+    // ───────────────────────── Группы ─────────────────────────
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_group(
+        &mut self,
+        space_id: &str,
+        raw_label: &str,
+        color: Option<String>,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        members: Vec<String>,
+    ) -> Result<GroupMeta> {
+        let color = normalize_color(color)?;
+        let label = normalize_group_label(raw_label);
+        validate_rect(x, y, width, height)?;
+        let idx = self.space_index(space_id)?;
+        for member in &members {
+            if !self.spaces[idx].notes.contains_key(member) {
+                return Err(CoreError::NotFound(format!("заметка {member}")));
+            }
+        }
+        let group = GroupMeta {
+            id: Uuid::new_v4().to_string(),
+            label,
+            color,
+            x,
+            y,
+            width,
+            height,
+        };
+        {
+            let space = &mut self.spaces[idx];
+            space.groups.push(group.clone());
+            for member in &members {
+                if let Some(meta) = space.notes.get_mut(member) {
+                    meta.group_id = Some(group.id.clone());
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        Ok(group)
+    }
+
+    pub fn set_group_rect(
+        &mut self,
+        space_id: &str,
+        group_id: &str,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) -> Result<()> {
+        validate_rect(x, y, width, height)?;
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            let group = space
+                .groups
+                .iter_mut()
+                .find(|g| g.id == group_id)
+                .ok_or_else(|| CoreError::NotFound(format!("группа {group_id}")))?;
+            group.x = x;
+            group.y = y;
+            group.width = width;
+            group.height = height;
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    pub fn rename_group(&mut self, space_id: &str, group_id: &str, raw_label: &str) -> Result<()> {
+        let label = normalize_group_label(raw_label);
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            let group = space
+                .groups
+                .iter_mut()
+                .find(|g| g.id == group_id)
+                .ok_or_else(|| CoreError::NotFound(format!("группа {group_id}")))?;
+            group.label = label;
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    pub fn set_group_color(
+        &mut self,
+        space_id: &str,
+        group_id: &str,
+        color: Option<String>,
+    ) -> Result<()> {
+        let color = normalize_color(color)?;
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            let group = space
+                .groups
+                .iter_mut()
+                .find(|g| g.id == group_id)
+                .ok_or_else(|| CoreError::NotFound(format!("группа {group_id}")))?;
+            group.color = color;
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    /// Добавляет карточки в группу (при необходимости переносит их из других групп).
+    pub fn add_cards_to_group(
+        &mut self,
+        space_id: &str,
+        group_id: &str,
+        members: Vec<String>,
+    ) -> Result<()> {
+        let idx = self.space_index(space_id)?;
+        if !self.spaces[idx].groups.iter().any(|g| g.id == group_id) {
+            return Err(CoreError::NotFound(format!("группа {group_id}")));
+        }
+        for member in &members {
+            if !self.spaces[idx].notes.contains_key(member) {
+                return Err(CoreError::NotFound(format!("заметка {member}")));
+            }
+        }
+        {
+            let space = &mut self.spaces[idx];
+            for member in members {
+                if let Some(meta) = space.notes.get_mut(&member) {
+                    meta.group_id = Some(group_id.to_string());
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    pub fn remove_card_from_group(&mut self, space_id: &str, path: &str) -> Result<()> {
+        self.update_note_meta(space_id, path, |meta| {
+            meta.group_id = None;
+            Ok(())
+        })
+    }
+
+    /// Удаляет группу; карточки остаются на месте.
+    pub fn delete_group(&mut self, space_id: &str, group_id: &str) -> Result<()> {
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            let before = space.groups.len();
+            space.groups.retain(|group| group.id != group_id);
+            if space.groups.len() == before {
+                return Err(CoreError::NotFound(format!("группа {group_id}")));
+            }
+            for meta in space.notes.values_mut() {
+                if meta.group_id.as_deref() == Some(group_id) {
+                    meta.group_id = None;
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    fn update_note_meta<F>(&mut self, space_id: &str, path: &str, update: F) -> Result<()>
+    where
+        F: FnOnce(&mut NoteMeta) -> Result<()>,
+    {
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            let meta = space
+                .notes
+                .get_mut(path)
+                .ok_or_else(|| CoreError::NotFound(format!("заметка {path}")))?;
+            update(meta)?;
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    fn fix_active_tab(&mut self) {
+        if let Some(active) = &self.ui.active_tab_id {
+            if !self.ui.tabs.iter().any(|tab| &tab.id == active) {
+                self.ui.active_tab_id = self.ui.tabs.first().map(|tab| tab.id.clone());
+            }
+        }
+        if self.ui.active_tab_id.is_none() {
+            self.ui.active_tab_id = self.ui.tabs.first().map(|tab| tab.id.clone());
+        }
     }
 
     // ───────────────────────── Внутренние помощники ─────────────────────────
@@ -1088,16 +1685,29 @@ impl Vault {
         let space = self.space_by_id(space_id)?;
         let meta = space.notes.get(path).cloned().unwrap_or_default();
         let indexed = self.index.get_note(space_id, path)?;
+        let preview = indexed
+            .as_ref()
+            .map(|n| n.plain_text.chars().take(1200).collect::<String>())
+            .unwrap_or_default();
         Ok(NoteSummary {
             path: path.to_string(),
             title: note_title(path),
             parent: meta.parent,
             order: meta.order,
             color: meta.color,
+            collapsed: meta.collapsed,
+            expanded: meta.expanded,
+            width: meta.width,
+            height: meta.height,
+            x: meta.x,
+            y: meta.y,
+            group_id: meta.group_id,
+            favorite: meta.favorite,
             excerpt: indexed
                 .as_ref()
                 .map(|n| n.excerpt.clone())
                 .unwrap_or_default(),
+            preview,
             modified_at: indexed.map(|n| n.modified_at).unwrap_or(0),
         })
     }
@@ -1124,6 +1734,95 @@ impl Vault {
 }
 
 // ───────────────────────── Свободные помощники ─────────────────────────
+
+/// Ключи палитры цветов для карточек и групп.
+pub const PALETTE: &[&str] = &[
+    "amber", "red", "orange", "green", "teal", "blue", "violet", "pink",
+];
+
+fn normalize_color(color: Option<String>) -> Result<Option<String>> {
+    match color {
+        None => Ok(None),
+        Some(raw) => {
+            let key = raw.trim().to_lowercase();
+            if key.is_empty() {
+                return Ok(None);
+            }
+            if PALETTE.contains(&key.as_str()) {
+                Ok(Some(key))
+            } else {
+                Err(CoreError::InvalidInput(format!(
+                    "неизвестный цвет «{raw}»; допустимы: {}",
+                    PALETTE.join(", ")
+                )))
+            }
+        }
+    }
+}
+
+fn validate_coordinate(value: f64, name: &str) -> Result<()> {
+    if value.is_finite() && value.abs() <= 1_000_000.0 {
+        Ok(())
+    } else {
+        Err(CoreError::InvalidInput(format!(
+            "некорректная координата {name}: {value}"
+        )))
+    }
+}
+
+fn validate_dimension(value: Option<f64>, name: &str, min: f64, max: f64) -> Result<Option<f64>> {
+    match value {
+        None => Ok(None),
+        Some(v) if v.is_finite() && (min..=max).contains(&v) => Ok(Some(v)),
+        Some(v) => Err(CoreError::InvalidInput(format!(
+            "некорректная {name} карточки: {v} (допустимо от {min} до {max})"
+        ))),
+    }
+}
+
+fn validate_rect(x: f64, y: f64, width: f64, height: f64) -> Result<()> {
+    validate_coordinate(x, "x")?;
+    validate_coordinate(y, "y")?;
+    if !width.is_finite() || !(40.0..=100_000.0).contains(&width) {
+        return Err(CoreError::InvalidInput(format!(
+            "некорректная ширина группы: {width}"
+        )));
+    }
+    if !height.is_finite() || !(40.0..=100_000.0).contains(&height) {
+        return Err(CoreError::InvalidInput(format!(
+            "некорректная высота группы: {height}"
+        )));
+    }
+    Ok(())
+}
+
+fn normalize_group_label(raw: &str) -> String {
+    let label = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if label.is_empty() {
+        "Группа".to_string()
+    } else {
+        label.chars().take(80).collect()
+    }
+}
+
+/// Убирает ссылки на несуществующие группы; возвращает true, если что-то изменилось.
+fn sanitize_groups(space: &mut SpaceMeta) -> bool {
+    let group_ids: HashSet<String> = space.groups.iter().map(|g| g.id.clone()).collect();
+    let mut changed = false;
+    for meta in space.notes.values_mut() {
+        if let Some(group_id) = &meta.group_id {
+            if !group_ids.contains(group_id) {
+                meta.group_id = None;
+                changed = true;
+            }
+        }
+    }
+    // Убираем группы-дубликаты с одинаковым id (на случай ручной правки файла).
+    let mut seen: HashSet<String> = HashSet::new();
+    let before = space.groups.len();
+    space.groups.retain(|group| seen.insert(group.id.clone()));
+    changed || space.groups.len() != before
+}
 
 /// Заголовок заметки = имя файла без расширения (в том числе `.MD`).
 pub fn note_title(path: &str) -> String {
