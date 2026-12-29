@@ -266,7 +266,10 @@ function buildDecorations(view: EditorView): DecorationSet {
       const cls = embedded ? 'cm-wikilink cm-wikilink-embed' : 'cm-wikilink';
       const target = (inner.split('|')[0] ?? '').split('#')[0]?.trim() ?? '';
       const attrs = target
-        ? { 'data-wikilink': target, title: 'Ctrl+клик — открыть заметку' }
+        ? {
+            'data-wikilink': target,
+            title: 'Двойной клик или Ctrl+клик — открыть заметку',
+          }
         : undefined;
       const pipe = inner.indexOf('|');
       if (pipe >= 0) {
@@ -294,7 +297,7 @@ function buildDecorations(view: EditorView): DecorationSet {
       const labelEnd = labelStart + label.length;
       const attrs = embedded
         ? undefined
-        : { 'data-href': url, title: 'Ctrl+клик — открыть ссылку' };
+        : { 'data-href': url, title: 'Двойной клик или Ctrl+клик — открыть ссылку' };
       addHide(line.from + start, labelStart);
       addHide(labelEnd, line.from + end);
       addMark(labelStart, labelEnd, embedded ? 'cm-image' : 'cm-link', attrs);

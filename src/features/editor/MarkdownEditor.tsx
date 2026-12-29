@@ -208,6 +208,26 @@ export function MarkdownEditor({
         // раскладке перехватывает defaultKeymap CodeMirror, а на русской он не срабатывает.
         Prec.highest(
           EditorView.domEventHandlers({
+            // Двойной клик по ссылке в Live Preview — открыть (удобно, когда Ctrl+клик неудобен).
+            dblclick(event) {
+              const target = event.target instanceof HTMLElement ? event.target : null;
+              if (!target) {
+                return false;
+              }
+              const wikilink = target.closest<HTMLElement>('.cm-wikilink');
+              if (wikilink?.dataset.wikilink) {
+                event.preventDefault();
+                onOpenWikilinkRef.current?.(wikilink.dataset.wikilink);
+                return true;
+              }
+              const link = target.closest<HTMLElement>('.cm-link');
+              if (link?.dataset.href) {
+                event.preventDefault();
+                onOpenUrlRef.current?.(link.dataset.href);
+                return true;
+              }
+              return false;
+            },
             mousedown(event) {
               if (!(event.ctrlKey || event.metaKey)) {
                 return false;
