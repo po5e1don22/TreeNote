@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
 } from 'react';
 import {
@@ -69,6 +70,30 @@ const TOOLBAR: Array<{ action: FormatAction; title: string; icon: typeof Bold }>
   { action: 'task-list', title: 'Список задач (Ctrl+Shift+9)', icon: ListChecks },
 ];
 
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // ниже — запасной способ через скрытое поле
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 interface NoteEditorProps {
   tabId: string;
   spaceId: string;
@@ -107,6 +132,7 @@ export function NoteEditor({
   const [favorite, setFavorite] = useState(false);
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [backlinks, setBacklinks] = useState<Array<{ path: string; title: string }>>([]);
+  const [linkTitles, setLinkTitles] = useState<string[]>([]);
   const [showBacklinks, setShowBacklinks] = useState(true);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
 
@@ -179,6 +205,7 @@ export function NoteEditor({
         setBacklinks(
           sources.map((source) => ({ path: source, title: titles.get(source) ?? source })),
         );
+        setLinkTitles(notes.filter((note) => note.path !== path).map((note) => note.title));
       })
       .catch(() => {});
     return () => {
@@ -393,6 +420,25 @@ export function NoteEditor({
     };
   }, [refreshToken, applyDocument]);
 
+  const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    const button = target.closest('[data-code-copy]');
+    if (!(button instanceof HTMLButtonElement)) {
+      return;
+    }
+    const code = button.closest('.code-block')?.querySelector('pre code')?.textContent ?? '';
+    const copied = await copyToClipboard(code);
+    if (!copied) {
+      onToast('Не удалось скопировать код');
+      return;
+    }
+    const original = button.textContent ?? 'Копировать';
+    button.textContent = 'Скопировано';
+    window.setTimeout(() => {
+      button.textContent = original;
+    }, 1500);
+  };
+
   const handleTitleSubmit = (event: FormEvent) => {
     event.preventDefault();
     if (document.activeElement instanceof HTMLElement) {
@@ -525,10 +571,12 @@ export function NoteEditor({
               onChange={handleContentChange}
               handleRef={editorHandleRef}
               ariaLabel="Текст заметки"
+              linkTitles={linkTitles}
             />
           ) : (
             <div
               className="md-rendered h-full overflow-y-auto"
+              onClick={(event) => void handleReadingClick(event)}
               // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
               dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
             />
