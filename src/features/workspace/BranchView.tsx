@@ -107,6 +107,7 @@ export function BranchView({
               spaceId={spaceId}
               path={note.path}
               refreshToken={refreshToken}
+              linkTitles={notes.filter((item) => item.path !== note.path).map((item) => item.title)}
               onToast={onToast}
               onChanged={onChanged}
             />
@@ -122,6 +123,7 @@ interface BranchNoteEditorProps {
   spaceId: string;
   path: string;
   refreshToken: number;
+  linkTitles: string[];
   onToast: (message: string) => void;
   onChanged: () => void;
 }
@@ -132,6 +134,7 @@ function BranchNoteEditor({
   spaceId,
   path,
   refreshToken,
+  linkTitles,
   onToast,
   onChanged,
 }: BranchNoteEditorProps) {
@@ -262,6 +265,7 @@ function BranchNoteEditor({
       <MarkdownEditor
         value={content}
         ariaLabel={`Текст заметки «${doc.title}»`}
+        linkTitles={linkTitles}
         onChange={(value) => {
           contentRef.current = value;
           setContent(value);

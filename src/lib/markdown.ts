@@ -190,7 +190,8 @@ function createRenderer(): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
     linkify: true,
-    breaks: false,
+    // Как в Obsidian по умолчанию: одиночный перенос строки — это перенос, а не склейка абзаца.
+    breaks: true,
     highlight: highlightCode,
   });
   md.inline.ruler.before('emphasis', 'highlight', highlightRule);
@@ -207,6 +208,24 @@ function createRenderer(): MarkdownItInstance {
   };
   md.renderer.rules.tag = (tokens, idx) => {
     return `<span class="tag">${escapeHtml(tokens[idx]?.content ?? '')}</span>`;
+  };
+  md.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx];
+    if (!token) {
+      return '';
+    }
+    const info = md.utils.unescapeAll(token.info ?? '').trim();
+    const language = (info.split(/\s+/)[0] ?? '').trim();
+    const highlighted = highlightCode(token.content, language);
+    const label = escapeHtml(language || 'текст');
+    const langClass = language ? `hljs language-${escapeHtml(language)}` : 'hljs';
+    const langAttr = language ? ` data-language="${escapeHtml(language)}"` : '';
+    return (
+      `<div class="code-block"${langAttr}>` +
+      `<div class="code-block-header"><span class="code-block-lang">${label}</span>` +
+      `<button type="button" class="code-copy-btn" data-code-copy>Копировать</button></div>` +
+      `<pre><code class="${langClass}">${highlighted}</code></pre></div>\n`
+    );
   };
   md.renderer.rules.list_item_open = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
