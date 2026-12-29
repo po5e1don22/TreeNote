@@ -120,6 +120,8 @@ mod tests {
 
         let mut backend = Backend::new(config_dir.path().to_path_buf()).unwrap();
         backend.open_vault(&vault_path).unwrap();
+        // Сначала закрываем хранилище: Windows не даёт удалить папку, пока открыт индекс.
+        drop(backend);
         std::fs::remove_dir_all(&vault_path).unwrap();
 
         let restarted = Backend::new(config_dir.path().to_path_buf()).unwrap();
