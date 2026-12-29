@@ -3,15 +3,8 @@ import { syntaxTree } from '@codemirror/language';
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
 import { renderMarkdown } from '../../lib/markdown';
-import type { Range } from '@codemirror/state';
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  WidgetType,
-  type DecorationSet,
-  type ViewUpdate,
-} from '@codemirror/view';
+import { StateField, type EditorState, type Range } from '@codemirror/state';
+import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 
 const HIDDEN = Decoration.replace({});
 const mark = (cls: string, attributes?: Record<string, string>) =>
@@ -144,21 +137,17 @@ export function inlineCodeRanges(text: string): Array<[number, number]> {
   return ranges;
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
-  const { state } = view;
+function buildDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const items: Range<Decoration>[] = [];
 
   const cursorLines = new Set<number>();
-  // Разметка показывается на строке с курсором только у активного редактора:
-  // секции ветки без фокуса выглядят как готовый текст.
-  if (view.hasFocus) {
-    for (const range of state.selection.ranges) {
-      const first = doc.lineAt(range.from).number;
-      const last = doc.lineAt(range.to).number;
-      for (let n = first; n <= last; n += 1) {
-        cursorLines.add(n);
-      }
+  // Разметка показывается на строке с курсором.
+  for (const range of state.selection.ranges) {
+    const first = doc.lineAt(range.from).number;
+    const last = doc.lineAt(range.to).number;
+    for (let n = first; n <= last; n += 1) {
+      cursorLines.add(n);
     }
   }
   const lineActive = (pos: number) => cursorLines.has(doc.lineAt(pos).number);
@@ -211,7 +200,7 @@ function buildDecorations(view: EditorView): DecorationSet {
 
   // Разметка по синтаксическому дереву Lezer.
   const tree = syntaxTree(state);
-  for (const { from, to } of view.visibleRanges) {
+  for (const { from, to } of [{ from: 0, to: doc.length }]) {
     tree.iterate({
       from,
       to,
@@ -349,8 +338,8 @@ function buildDecorations(view: EditorView): DecorationSet {
   }
 
   // Расширения в духе Obsidian и обычные ссылки — по строкам вьюпорта.
-  const firstVisible = doc.lineAt(view.viewport.from).number;
-  const lastVisible = doc.lineAt(view.viewport.to).number;
+  const firstVisible = 1;
+  const lastVisible = doc.lines;
   for (let n = firstVisible; n <= lastVisible; n += 1) {
     const line = doc.line(n);
     if (frontmatterLines.has(n) || codeLines.has(n)) {
@@ -449,24 +438,14 @@ function buildDecorations(view: EditorView): DecorationSet {
 }
 
 /** Расширение CodeMirror: Live Preview — прячет разметку, показывая её на строке с курсором. */
-export const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-
-    constructor(view: EditorView) {
-      this.decorations = buildDecorations(view);
-    }
-
-    update(update: ViewUpdate) {
-      if (
-        update.docChanged ||
-        update.viewportChanged ||
-        update.selectionSet ||
-        update.focusChanged
-      ) {
-        this.decorations = buildDecorations(update.view);
-      }
-    }
+export const livePreview = StateField.define<DecorationSet>({
+  create(state) {
+    return buildDecorations(state);
   },
-  { decorations: (plugin) => plugin.decorations },
-);
+  update(decorations, tr) {
+    if (tr.docChanged || tr.selection || tr.reconfigured) {
+      return buildDecorations(tr.state);
+    }
+    return decorations;
+  },
+});
