@@ -1,0 +1,27 @@
+name: Задача
+description: Новая функциональность или улучшение
+title: ''
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Что нужно сделать
+      description: Опиши задачу и ожидаемый результат. Можно ссылаться на разделы docs/PRD.md.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Как понять, что готово
+      description: Критерии готовности или чек-лист.
+      placeholder: '- [ ] ...'
+    validations:
+      required: false
+  - type: input
+    id: docs
+    attributes:
+      label: Связанные разделы документации
+      placeholder: 'docs/PRD.md, F-2.1'
+    validations:
+      required: false

@@ -1,0 +1,23 @@
+[package]
+name = "treenote"
+version = "0.1.0"
+description = "TreeNote — локальные заметки как визуальное дерево карточек"
+authors = ["po5e1don22"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "treenote_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+treenote-core = { path = "../crates/treenote-core" }
