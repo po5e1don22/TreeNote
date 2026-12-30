@@ -1212,6 +1212,7 @@ html[data-centered-content='false'] .cm-properties-host-inner {
 /* Содержимое карточек графа: форматированный предпросмотр и полный просмотр */
 .graph-card-content {
   flex: 1 1 auto;
+  scrollbar-width: none;
   min-height: 0;
   padding: 4px 14px 12px;
   max-width: none;
@@ -1281,14 +1282,17 @@ html[data-centered-content='true'] .graph-card-content,
   text-align: left;
 }
 
-/* Кнопка копирования кода в карточке графа — фиксированного экранного размера. */
-.graph-card-content .code-block-header {
-  transform: none;
-}
+/* Кнопка копирования кода масштабируется вместе с блоком кода и карточкой. */
 .graph-card-content .code-block-lang {
   font-size: 10px;
   line-height: 1.2;
   padding: 2px 7px;
   border-radius: 6px;
   letter-spacing: 0.12em;
+}
+
+.graph-card-content::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }

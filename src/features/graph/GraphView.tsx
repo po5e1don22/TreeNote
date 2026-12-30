@@ -2048,19 +2048,23 @@ export function GraphView({
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
     // чтобы содержимое подстраивалось под новые ширину и высоту.
     const customSize = note.width !== null || note.height !== null;
-    // Сцена рендерится в экранных координатах (world × zoom + pan) без CSS-transform:
-    // это даёт чёткий текст на любом масштабе и избавляет WebKit от артефактов
-    // перерисовки при перетаскивании карточек на зуме.
-    // Рендер в экранных координатах без CSS-transform: текст чёткий на любом
-    // масштабе. Плавность зума обеспечивается memo-телом карточки и rAF-батчингом.
-    const style: CSSProperties = {
+    // Внешний контейнер ставится в экранные координаты, а внутренняя карточка
+    // живёт в мировых размерах и масштабируется CSS zoom: строки не перекладываются
+    // при зуме, прокрутка содержимого не сбивается, а текст остаётся чётким.
+    const outerStyle: CSSProperties = {
+      position: 'absolute',
       left: card.x * zoom + viewport.panX,
       top: card.y * zoom + viewport.panY,
       width: card.width * zoom,
       height: card.height * zoom,
-      fontSize: `${13.5 * zoom}px`,
       zIndex: isSelected ? 10 : 1,
     };
+    const style = {
+      width: card.width,
+      height: card.height,
+      fontSize: '13.5px',
+      zoom,
+    } as CSSProperties;
     if (color) {
       style.borderColor = color.hex;
       style.backgroundColor = withAlpha(color.hex, 0.08);
@@ -2071,133 +2075,136 @@ export function GraphView({
       style.boxShadow = `inset 3px 0 0 ${color.hex}, 0 10px 24px rgb(0 0 0 / 0.2)`;
     }
     return (
-      <div
-        key={path}
-        data-card-path={path}
-        style={style}
-        onPointerDown={(event) => onCardPointerDown(event, note)}
-        onDoubleClick={(event) => {
-          const target = event.target as HTMLElement;
-          if (
-            target.closest(
-              '[data-no-drag], a, input, button, .wikilink, .task-checkbox, [data-code-copy], summary',
-            )
-          ) {
-            return;
-          }
-          if (note.expanded && target.closest('[data-card-content]')) {
-            return;
-          }
-          openPath(path);
-        }}
-        onContextMenu={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          if (!selectionRef.current.has(path)) {
-            applySelection(new Set([path]));
-            setSelectedGroupId(null);
-          }
-          setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
-        }}
-        className="absolute flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
-      >
-        <div className="flex shrink-0 items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
-          <h3
-            className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
-          >
-            {note.title}
-          </h3>
-          <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
-            {pinned && (
-              <button
-                type="button"
-                data-no-drag
-                title="Открепить карточку"
-                aria-label="Открепить карточку"
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void unpinNote(note);
-                }}
-                className="rounded-md p-[0.25em] text-accent transition-colors hover:bg-line/60"
-              >
-                <Pin className="size-[1em]" aria-hidden />
-              </button>
-            )}
-            {note.favorite && <Star className="size-[1.1em] fill-accent text-accent" aria-hidden />}
-            {hasChildren && (
-              <button
-                type="button"
-                data-no-drag
-                title={note.collapsed ? 'Развернуть ветку' : 'Свернуть ветку'}
-                aria-label={note.collapsed ? 'Развернуть ветку' : 'Свернуть ветку'}
-                onPointerDown={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  void toggleCollapsed(note);
-                }}
-                className="flex items-center gap-[0.2em] rounded-md px-[0.35em] py-[0.15em] text-[0.78em] font-medium text-muted transition-colors hover:bg-line/60 hover:text-ink"
-              >
-                <ChevronRight
-                  className={`size-[1em] transition-transform ${note.collapsed ? '' : 'rotate-90'}`}
-                  aria-hidden
-                />
-                {note.collapsed ? hidden : ''}
-              </button>
-            )}
-            <button
-              type="button"
-              data-no-drag
-              title={note.expanded ? 'Свернуть карточку' : 'Развернуть карточку'}
-              aria-label={note.expanded ? 'Свернуть карточку' : 'Развернуть карточку'}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-                void toggleExpanded(note);
-              }}
-              className="rounded-md p-[0.3em] text-muted transition-colors hover:bg-line/60 hover:text-ink"
+      <div key={path} style={outerStyle}>
+        <div
+          data-card-path={path}
+          style={style}
+          onPointerDown={(event) => onCardPointerDown(event, note)}
+          onDoubleClick={(event) => {
+            const target = event.target as HTMLElement;
+            if (
+              target.closest(
+                '[data-no-drag], a, input, button, .wikilink, .task-checkbox, [data-code-copy], summary',
+              )
+            ) {
+              return;
+            }
+            if (note.expanded && target.closest('[data-card-content]')) {
+              return;
+            }
+            openPath(path);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!selectionRef.current.has(path)) {
+              applySelection(new Set([path]));
+              setSelectedGroupId(null);
+            }
+            setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
+          }}
+          className="flex h-full w-full cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
+        >
+          <div className="flex shrink-0 items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
+            <h3
+              className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
             >
-              {note.expanded ? (
-                <Minimize2 className="size-[1em]" aria-hidden />
-              ) : (
-                <Maximize2 className="size-[1em]" aria-hidden />
+              {note.title}
+            </h3>
+            <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
+              {pinned && (
+                <button
+                  type="button"
+                  data-no-drag
+                  title="Открепить карточку"
+                  aria-label="Открепить карточку"
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void unpinNote(note);
+                  }}
+                  className="rounded-md p-[0.25em] text-accent transition-colors hover:bg-line/60"
+                >
+                  <Pin className="size-[1em]" aria-hidden />
+                </button>
               )}
-            </button>
+              {note.favorite && (
+                <Star className="size-[1.1em] fill-accent text-accent" aria-hidden />
+              )}
+              {hasChildren && (
+                <button
+                  type="button"
+                  data-no-drag
+                  title={note.collapsed ? 'Развернуть ветку' : 'Свернуть ветку'}
+                  aria-label={note.collapsed ? 'Развернуть ветку' : 'Свернуть ветку'}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void toggleCollapsed(note);
+                  }}
+                  className="flex items-center gap-[0.2em] rounded-md px-[0.35em] py-[0.15em] text-[0.78em] font-medium text-muted transition-colors hover:bg-line/60 hover:text-ink"
+                >
+                  <ChevronRight
+                    className={`size-[1em] transition-transform ${note.collapsed ? '' : 'rotate-90'}`}
+                    aria-hidden
+                  />
+                  {note.collapsed ? hidden : ''}
+                </button>
+              )}
+              <button
+                type="button"
+                data-no-drag
+                title={note.expanded ? 'Свернуть карточку' : 'Развернуть карточку'}
+                aria-label={note.expanded ? 'Свернуть карточку' : 'Развернуть карточку'}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void toggleExpanded(note);
+                }}
+                className="rounded-md p-[0.3em] text-muted transition-colors hover:bg-line/60 hover:text-ink"
+              >
+                {note.expanded ? (
+                  <Minimize2 className="size-[1em]" aria-hidden />
+                ) : (
+                  <Maximize2 className="size-[1em]" aria-hidden />
+                )}
+              </button>
+            </div>
           </div>
+          {lowDetail ? (
+            <div className="flex-1" />
+          ) : note.expanded ? (
+            <GraphCardContent
+              note={note}
+              source={expandedDocs.get(path)?.content ?? 'Загрузка содержимого…'}
+              compact={false}
+              linkTitles={linkTitleList}
+              linkTitlesKey={linkTitlesKey}
+              onClick={onCardContentClick}
+            />
+          ) : note.markdownPreview || note.excerpt ? (
+            <GraphCardContent
+              note={note}
+              source={note.markdownPreview || note.excerpt}
+              compact
+              linkTitles={linkTitleList}
+              linkTitlesKey={linkTitlesKey}
+              onClick={onCardContentClick}
+            />
+          ) : (
+            <div className="flex-1" />
+          )}
+          {isSelected && selection.size === 1 && (
+            <div
+              data-no-drag
+              onPointerDown={(event) => startResizeCard(event, note)}
+              title="Изменить размер карточки"
+              className="absolute right-0 bottom-0 flex size-4 cursor-nwse-resize items-end justify-end p-1"
+            >
+              <span className="block size-2 rounded-br-[3px] border-r-2 border-b-2 border-accent/80" />
+            </div>
+          )}
         </div>
-        {lowDetail ? (
-          <div className="flex-1" />
-        ) : note.expanded ? (
-          <GraphCardContent
-            note={note}
-            source={expandedDocs.get(path)?.content ?? 'Загрузка содержимого…'}
-            compact={false}
-            linkTitles={linkTitleList}
-            linkTitlesKey={linkTitlesKey}
-            onClick={onCardContentClick}
-          />
-        ) : note.markdownPreview || note.excerpt ? (
-          <GraphCardContent
-            note={note}
-            source={note.markdownPreview || note.excerpt}
-            compact
-            linkTitles={linkTitleList}
-            linkTitlesKey={linkTitlesKey}
-            onClick={onCardContentClick}
-          />
-        ) : (
-          <div className="flex-1" />
-        )}
-        {isSelected && selection.size === 1 && (
-          <div
-            data-no-drag
-            onPointerDown={(event) => startResizeCard(event, note)}
-            title="Изменить размер карточки"
-            className="absolute right-0 bottom-0 flex size-4 cursor-nwse-resize items-end justify-end p-1"
-          >
-            <span className="block size-2 rounded-br-[3px] border-r-2 border-b-2 border-accent/80" />
-          </div>
-        )}
       </div>
     );
   };
