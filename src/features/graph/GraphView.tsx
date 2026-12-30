@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
+  type UIEvent as ReactUIEvent,
 } from 'react';
 import {
   ChevronRight,
@@ -40,6 +41,11 @@ import { api } from '../../lib/api';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
+import {
+  extendMarkdownPrefix,
+  initialMarkdownPrefix,
+  markdownPrefixText,
+} from '../../lib/markdownChunks';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { PALETTE, paletteColor, withAlpha } from '../../lib/palette';
 import { toggleTaskAtIndex } from '../../lib/tasks';
@@ -113,10 +119,41 @@ const GraphCardContent = memo(function GraphCardContent({
   onClick,
 }: GraphCardContentProps) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const html = useMemo(
-    () => renderCardMarkdown(source, linkTitles, linkTitlesKey),
-    [source, linkTitles, linkTitlesKey],
+  const pendingScrollRef = useRef<number | null>(null);
+  const initial = useMemo(() => initialMarkdownPrefix(source), [source]);
+  const totalLines = useMemo(() => source.split('\n').length, [source]);
+  const [windowState, setWindowState] = useState<{ source: string; endLine: number }>(() => ({
+    source,
+    endLine: compact ? totalLines : initial.endLine,
+  }));
+  const activeEnd = compact
+    ? totalLines
+    : windowState.source === source
+      ? windowState.endLine
+      : initial.endLine;
+  const done = compact || activeEnd >= totalLines;
+  const prefix = useMemo(
+    () => (compact ? source : markdownPrefixText(source, activeEnd)),
+    [compact, source, activeEnd],
   );
+  const html = useMemo(
+    () => renderCardMarkdown(prefix, linkTitles, linkTitlesKey),
+    [prefix, linkTitles, linkTitlesKey],
+  );
+
+  const loadMore = useCallback(() => {
+    if (compact || activeEnd >= totalLines) {
+      return;
+    }
+    const next = extendMarkdownPrefix(source, activeEnd);
+    if (next.endLine <= activeEnd) {
+      return;
+    }
+    const element = ref.current;
+    pendingScrollRef.current = element ? element.scrollTop : null;
+    setWindowState({ source, endLine: next.endLine });
+  }, [compact, activeEnd, totalLines, source]);
+
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) {
@@ -126,12 +163,41 @@ const GraphCardContent = memo(function GraphCardContent({
     if (!compact) {
       void renderMermaidDiagrams(element);
     }
+    if (pendingScrollRef.current !== null) {
+      element.scrollTop = pendingScrollRef.current;
+      pendingScrollRef.current = null;
+    }
   }, [html, compact]);
+
+  // Если загруженный кусок ещё не заполнил карточку, догружаем следующий.
+  useLayoutEffect(() => {
+    if (compact || done) {
+      return undefined;
+    }
+    const element = ref.current;
+    if (!element || element.scrollHeight > element.clientHeight + 80) {
+      return undefined;
+    }
+    const frame = requestAnimationFrame(() => loadMore());
+    return () => cancelAnimationFrame(frame);
+  }, [compact, done, html, loadMore]);
+
+  const onScroll = (event: ReactUIEvent<HTMLDivElement>) => {
+    if (compact || done) {
+      return;
+    }
+    const element = event.currentTarget;
+    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 160) {
+      loadMore();
+    }
+  };
+
   return (
     <div
       ref={ref}
       data-card-content
       onClick={(event) => onClick(event, note)}
+      onScroll={onScroll}
       className={`graph-card-content md-rendered${compact ? ' graph-card-compact' : ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
@@ -1305,31 +1371,9 @@ export function GraphView({
 
   const onCardContentClick = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => {
-      const container = event.currentTarget;
-      const target = event.target as HTMLElement;
-      if (target.closest('summary')) {
-        return;
-      }
-      // Клик по полосе прокрутки не должен открывать заметку.
-      if (target === container) {
-        const rect = container.getBoundingClientRect();
-        const x = event.clientX - rect.left;
-        const y = event.clientY - rect.top;
-        if (x >= container.clientWidth || y >= container.clientHeight) {
-          return;
-        }
-      }
-      void (async () => {
-        const handled = await handleCardContentClick(event, note);
-        if (handled) {
-          return;
-        }
-        if (note.expanded) {
-          openPath(note.path);
-        }
-      })();
+      void handleCardContentClick(event, note);
     },
-    [handleCardContentClick, openPath],
+    [handleCardContentClick],
   );
 
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
@@ -1338,17 +1382,24 @@ export function GraphView({
     }
     const target = event.target as HTMLElement;
     const inContent = target.closest('[data-card-content]');
-    const fromContent = Boolean(inContent);
     if (inContent) {
       const interactive = target.closest(
         'input, button, a, .wikilink, .task-checkbox, summary, [data-code-copy], .tag',
       );
-      // Развёрнутое содержимое: клики обрабатываются телом карточки, без выделения текста.
-      // Компактное: клик по тексту открывает заметку, перетаскивание двигает карточку;
-      // интерактивные элементы (ссылки, чекбоксы) работают как обычно.
-      if (note.expanded || interactive) {
+      // Интерактивные элементы тела карточки обрабатываются отдельно.
+      if (interactive) {
         event.stopPropagation();
         return;
+      }
+      // Полоса прокрутки содержимого не должна начинать перетаскивание карточки.
+      const contentElement = inContent as HTMLElement;
+      if (target === contentElement) {
+        const rect = contentElement.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        if (x >= contentElement.clientWidth || y >= contentElement.clientHeight) {
+          return;
+        }
       }
     }
     if (target.closest('[data-no-drag]')) {
@@ -1421,12 +1472,7 @@ export function GraphView({
       },
       () => {
         if (!moved) {
-          if (fromContent) {
-            // Клик по тексту компактной карточки открывает заметку.
-            openPath(note.path);
-            return;
-          }
-          // Двойной клик определяем сами: отмена pointerdown подавляет нативный dblclick.
+          // Одиночный клик уже выделил карточку в pointerdown; двойной открывает заметку.
           const now = Date.now();
           const last = lastCardClickRef.current;
           if (last && last.path === note.path && now - last.time < 450) {
