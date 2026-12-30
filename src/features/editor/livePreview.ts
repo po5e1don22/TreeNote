@@ -129,16 +129,73 @@ class CodeBlockWidget extends WidgetType {
 }
 
 class BlockHtmlWidget extends WidgetType {
-  constructor(readonly html: string) {
+  constructor(
+    readonly html: string,
+    readonly pos: number,
+  ) {
     super();
   }
   eq(other: BlockHtmlWidget): boolean {
-    return other.html === this.html;
+    return other.html === this.html && other.pos === this.pos;
   }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div');
     wrapper.innerHTML = this.html;
+    wrapper.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: this.pos } });
+      view.focus();
+    });
     return wrapper;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** Шапка блока кода в Live Preview: метка языка и кнопка копирования в зарезервированной строке. */
+class CodeHeaderWidget extends WidgetType {
+  constructor(
+    readonly language: string,
+    readonly code: string,
+  ) {
+    super();
+  }
+  eq(other: CodeHeaderWidget): boolean {
+    return other.language === this.language && other.code === this.code;
+  }
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-code-header';
+    wrap.contentEditable = 'false';
+    const lang = document.createElement('button');
+    lang.type = 'button';
+    lang.className = 'code-block-lang';
+    lang.dataset.codeCopy = '';
+    lang.title = 'Копировать код';
+    lang.textContent = this.language || 'текст';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'code-copy-btn';
+    copy.dataset.codeCopy = '';
+    copy.textContent = 'Копировать';
+    const onClick = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const button = event.currentTarget as HTMLElement;
+      void copyToClipboard(this.code).then((ok) => {
+        if (!ok) return;
+        const original = button.textContent ?? '';
+        button.textContent = 'Скопировано';
+        window.setTimeout(() => {
+          button.textContent = original;
+        }, 1500);
+      });
+    };
+    lang.addEventListener('mousedown', onClick);
+    copy.addEventListener('mousedown', onClick);
+    wrap.append(lang, copy);
+    return wrap;
   }
   ignoreEvent(): boolean {
     return true;
@@ -369,29 +426,42 @@ function buildDecorations(state: EditorState): DecorationSet {
           const last = doc.lineAt(node.to).number;
           let anyCursor = false;
           for (let n = first; n <= last; n += 1) {
+            codeLines.add(n);
             if (cursorLines.has(n)) {
               anyCursor = true;
-              break;
             }
           }
-          if (anyCursor) {
-            // Курсор внутри блока: остаёмся в оформленном блоке, видны ограды ``` и подсветка.
-            for (let n = first; n <= last; n += 1) {
-              codeLines.add(n);
-              const classes = ['cm-codeblock'];
-              if (n === first) classes.push('cm-codeblock-start', 'cm-codeblock-fence');
-              else if (n === last) classes.push('cm-codeblock-end', 'cm-codeblock-fence');
-              else classes.push('cm-codeblock-side');
-              addLine(doc.line(n).from, classes.join(' '));
+          for (let n = first; n <= last; n += 1) {
+            const classes = ['cm-codeblock'];
+            if (n === first) {
+              classes.push('cm-codeblock-start');
+              if (!anyCursor) classes.push('cm-codeblock-inactive');
+            } else if (n === last) {
+              classes.push('cm-codeblock-end');
+              if (!anyCursor) classes.push('cm-codeblock-inactive');
+            } else {
+              classes.push('cm-codeblock-side');
             }
-            return false;
+            addLine(doc.line(n).from, classes.join(' '));
           }
-          items.push(
-            Decoration.replace({
-              block: true,
-              widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
-            }).range(node.from, node.to),
-          );
+          if (!anyCursor && last > first) {
+            // Как в Obsidian: строки-ограды остаются на месте (резервируют высоту),
+            // но их текст скрыт, а в верхней строке показывается метка языка и копирование.
+            const openLine = doc.line(first);
+            const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(openLine.text)?.[1] ?? '';
+            const body: string[] = [];
+            for (let n = first + 1; n < last; n += 1) {
+              body.push(doc.line(n).text);
+            }
+            // Строки-ограды остаются на месте (та же высота), а их текст скрыт стилем
+            // .cm-codeblock-inactive; поверх первой строки — метка языка/копирование.
+            items.push(
+              Decoration.widget({
+                widget: new CodeHeaderWidget(info, body.join('\n')),
+                side: -1,
+              }).range(openLine.from),
+            );
+          }
           return false;
         } else if (name === 'CodeBlock') {
           const first = doc.lineAt(node.from).number;
@@ -473,7 +543,22 @@ function buildDecorations(state: EditorState): DecorationSet {
     if (frontmatterLines.has(n) || codeLines.has(n)) {
       continue;
     }
-    if (doc.line(n).text.trim() !== '$$') {
+    const lineText = doc.line(n).text;
+    const singleMath = /^\s*\$\$([^$]+)\$\$\s*$/.exec(lineText);
+    if (singleMath) {
+      codeLines.add(n);
+      if (!cursorLines.has(n)) {
+        const html = `<div class="md-rendered cm-live-widget"><div class="math-block">${renderMathHtml(singleMath[1] ?? '', true)}</div></div>`;
+        items.push(
+          Decoration.replace({
+            block: true,
+            widget: new BlockHtmlWidget(html, doc.line(n).from),
+          }).range(doc.line(n).from, doc.line(n).to),
+        );
+      }
+      continue;
+    }
+    if (lineText.trim() !== '$$') {
       continue;
     }
     let close = 0;
@@ -500,10 +585,10 @@ function buildDecorations(state: EditorState): DecorationSet {
     if (!activeMath) {
       const html = `<div class="md-rendered cm-live-widget"><div class="math-block">${renderMathHtml(body, true)}</div></div>`;
       items.push(
-        Decoration.replace({ block: true, widget: new BlockHtmlWidget(html) }).range(
-          doc.line(n).from,
-          doc.line(close).to,
-        ),
+        Decoration.replace({
+          block: true,
+          widget: new BlockHtmlWidget(html, doc.line(n).from),
+        }).range(doc.line(n).from, doc.line(close).to),
       );
     }
     n = close;

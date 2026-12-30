@@ -772,16 +772,7 @@ html[data-centered-content='true'] .md-rendered {
   color: var(--accent);
 }
 
-/* Live Preview: оформленный блок кода при редактировании, разделители, сноски */
-.cm-codeblock {
-  padding-left: 14px !important;
-  border-left: 2px solid var(--line);
-}
-.cm-codeblock-fence {
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.82em;
-}
+/* Live Preview: разделители, сноски, комментарии */
 .cm-hr-widget {
   padding: 0.4em 0;
 }
@@ -795,13 +786,23 @@ html[data-centered-content='true'] .md-rendered {
   font-weight: 600;
   font-size: 0.75em;
   padding: 0 1px;
+  cursor: pointer;
 }
 .cm-footnote-def {
   color: var(--muted);
   font-size: 0.9em;
 }
+.cm-md-comment {
+  color: var(--muted);
+  opacity: 0.7;
+}
+.footnote-flash {
+  background: var(--selection) !important;
+  border-radius: 6px;
+  transition: background 0.4s;
+}
 
-/* Единая подсветка кода: классы highlight.js в тон подсветке CodeMirror */
+/* Единая палитра подсветки кода (highlight.js в тон CodeMirror) */
 .md-rendered .hljs-type,
 .md-rendered .hljs-title.class_ {
   color: #6aa6e0;
@@ -827,12 +828,13 @@ html[data-centered-content='true'] .md-rendered {
 .md-rendered .hljs-built_in {
   color: #e59a54;
 }
-.cm-md-comment {
-  color: var(--muted);
-  opacity: 0.7;
-}
 
-/* Активный блок кода в Live Preview: близко к виду виджета, чтобы не «прыгало» при клике */
+/* Live Preview: блок кода всегда состоит из строк CodeMirror, поэтому его высота
+   не меняется при постановке курсора. Строки-ограды зарезервированы всегда:
+   без курсора их текст скрыт, поверх первой строки показана метка языка/копирование. */
+.cm-line {
+  position: relative;
+}
 .cm-codeblock {
   font-family: var(--font-mono);
   font-size: 0.86em;
@@ -864,14 +866,53 @@ html[data-centered-content='true'] .md-rendered {
 }
 .cm-codeblock-fence {
   color: var(--muted);
-  font-size: 0.86em;
 }
-.cm-footnote-ref {
+.cm-codeblock-fence-hidden {
+  color: transparent !important;
+}
+.cm-codeblock-inactive {
+  -webkit-text-fill-color: transparent;
+}
+.cm-codeblock-inactive .cm-code-header * {
+  -webkit-text-fill-color: currentColor;
+}
+.cm-code-header {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+}
+html[data-code-style='obsidian'] .cm-code-header {
+  justify-content: flex-end;
+}
+html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
+  display: none;
+}
+.cm-code-header .code-block-lang,
+.cm-code-header .code-copy-btn {
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 7px;
+  background: var(--panel);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   cursor: pointer;
 }
-
-.footnote-flash {
-  background: var(--selection) !important;
-  border-radius: 6px;
-  transition: background 0.4s;
+.cm-code-header .code-block-lang:hover,
+.cm-code-header .code-copy-btn:hover {
+  color: var(--ink);
+  border-color: var(--accent);
 }
