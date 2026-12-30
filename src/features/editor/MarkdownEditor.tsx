@@ -16,12 +16,9 @@ import {
   undo,
 } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { languages } from '@codemirror/language-data';
 import { EditorState, Prec } from '@codemirror/state';
 import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
-import { tags as highlightTags } from '@lezer/highlight';
 
 import { applyFormatToText, matchFormatShortcut, type FormatAction } from './formatting';
 import { livePreview } from './livePreview';
@@ -102,53 +99,6 @@ const editorTheme = EditorView.theme({
   '.cm-placeholder': { color: 'var(--muted)', opacity: 0.6 },
 });
 
-/** Подсветка синтаксиса внутри блоков кода (язык определяется по info-строке ограды). */
-const codeHighlightStyle = HighlightStyle.define([
-  {
-    tag: [
-      highlightTags.keyword,
-      highlightTags.controlKeyword,
-      highlightTags.operatorKeyword,
-      highlightTags.modifier,
-      highlightTags.definitionKeyword,
-      highlightTags.moduleKeyword,
-    ],
-    color: '#c792ea',
-  },
-  {
-    tag: [highlightTags.string, highlightTags.special(highlightTags.string), highlightTags.regexp],
-    color: '#a5d6a7',
-  },
-  {
-    tag: [highlightTags.comment, highlightTags.lineComment, highlightTags.blockComment],
-    color: 'var(--muted)',
-    fontStyle: 'italic',
-  },
-  {
-    tag: [highlightTags.number, highlightTags.bool, highlightTags.null, highlightTags.atom],
-    color: '#e59a54',
-  },
-  {
-    tag: [
-      highlightTags.function(highlightTags.variableName),
-      highlightTags.function(highlightTags.propertyName),
-      highlightTags.definition(highlightTags.function(highlightTags.variableName)),
-    ],
-    color: '#d9a65a',
-  },
-  {
-    tag: [highlightTags.typeName, highlightTags.className, highlightTags.namespace],
-    color: '#6aa6e0',
-  },
-  { tag: [highlightTags.propertyName, highlightTags.attributeName], color: '#8fbf6a' },
-  {
-    tag: [highlightTags.operator, highlightTags.punctuation, highlightTags.bracket],
-    color: 'var(--muted)',
-  },
-  { tag: highlightTags.meta, color: '#e59a54' },
-  { tag: highlightTags.variableName, color: 'var(--ink)' },
-]);
-
 /** Редактор Markdown на CodeMirror 6 с Live Preview и горячими клавишами форматирования. */
 export function MarkdownEditor({
   value,
@@ -191,8 +141,7 @@ export function MarkdownEditor({
         history(),
         drawSelection(),
         EditorView.lineWrapping,
-        markdown({ base: markdownLanguage, extensions: GFM, codeLanguages: languages }),
-        syntaxHighlighting(codeHighlightStyle),
+        markdown({ base: markdownLanguage, extensions: GFM }),
         livePreview,
         EditorView.decorations.from(livePreview),
         // Автозакрытие скобок и кавычек: «(» → «()», «[[» → «[[|]]», Backspace удаляет пустую пару.

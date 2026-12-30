@@ -1,4 +1,4 @@
-import { syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
@@ -200,8 +200,9 @@ function buildDecorations(state: EditorState): DecorationSet {
     }
   }
 
-  // Разметка по синтаксическому дереву Lezer.
-  const tree = syntaxTree(state);
+  // Разметка по синтаксическому дереву Lezer. ensureSyntaxTree гарантирует полное дерево
+  // (частичное дерево ломало отрисовку блоков во второй половине длинных заметок).
+  const tree = ensureSyntaxTree(state, doc.length, 500) ?? syntaxTree(state);
   for (const { from, to } of [{ from: 0, to: doc.length }]) {
     tree.iterate({
       from,

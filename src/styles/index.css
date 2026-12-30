@@ -709,6 +709,8 @@ html[data-centered-content='true'] .md-rendered {
   max-width: none !important;
   font-size: inherit !important;
   overflow: visible;
+  /* CodeMirror задаёт pre-wrap; без сброса переносы строк в HTML виджета превращаются в пустые строки */
+  white-space: normal;
 }
 .cm-callout-preview > blockquote.callout,
 .cm-callout-preview > details.callout {
