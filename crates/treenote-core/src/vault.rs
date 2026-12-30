@@ -1306,6 +1306,15 @@ impl Vault {
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
     }
 
+    /// Открепляет карточку: сбрасывает ручную позицию (карточка возвращается в авто-раскладку).
+    pub fn unpin_note(&mut self, space_id: &str, path: &str) -> Result<()> {
+        self.update_note_meta(space_id, path, |meta| {
+            meta.x = None;
+            meta.y = None;
+            Ok(())
+        })
+    }
+
     /// Авто-раскладка: очищает ручные позиции карточек (группы и размеры остаются).
     pub fn reset_layout(&mut self, space_id: &str) -> Result<()> {
         let idx = self.space_index(space_id)?;

@@ -10,7 +10,10 @@ import {
 } from 'react';
 import {
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
+  Crosshair,
   FolderInput,
   FolderMinus,
   LayoutGrid,
@@ -19,6 +22,8 @@ import {
   Minimize2,
   Minus,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Star,
   Trash2,
@@ -45,6 +50,7 @@ import {
   type Viewport,
 } from './geometry';
 import { layoutGraph, type LayoutRect } from './layout';
+import { findAdjacentCard, type NavigateDirection } from './navigation';
 
 export interface GraphHandle {
   createNote: (parent: string | null) => void;
@@ -55,6 +61,10 @@ export interface GraphHandle {
   openSelected: () => void;
   openBranch: () => void;
   focusNote: (path: string) => void;
+  unpinAll: () => void;
+  collapseAll: () => void;
+  expandAll: () => void;
+  focusSelectedBranch: () => void;
 }
 
 interface GraphViewProps {
@@ -264,6 +274,7 @@ export function GraphView({
   const [viewport, setViewport] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
+  const [focusBranchPath, setFocusBranchPath] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
@@ -280,7 +291,31 @@ export function GraphView({
   const lastCardClickRef = useRef<{ path: string; time: number } | null>(null);
   const lastGroupClickRef = useRef<{ id: string; time: number } | null>(null);
 
-  const layout = useMemo(() => layoutGraph(notes ?? []), [notes]);
+  const visibleNotes = useMemo(() => {
+    if (!focusBranchPath || !notes) {
+      return notes;
+    }
+    if (!notes.some((note) => note.path === focusBranchPath)) {
+      return notes;
+    }
+    const visible = new Set<string>();
+    const walk = (path: string, seen: Set<string>) => {
+      if (seen.has(path)) {
+        return;
+      }
+      seen.add(path);
+      visible.add(path);
+      for (const child of notes) {
+        if (child.parent === path) {
+          walk(child.path, seen);
+        }
+      }
+    };
+    walk(focusBranchPath, new Set());
+    return notes.filter((note) => visible.has(note.path));
+  }, [notes, focusBranchPath]);
+
+  const layout = useMemo(() => layoutGraph(visibleNotes ?? []), [visibleNotes]);
   const layoutRef = useRef(layout);
 
   useEffect(() => {
@@ -302,6 +337,24 @@ export function GraphView({
     selectionRef.current = next;
     setSelection(next);
   }, []);
+
+  const lastFocusRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusBranchPath && notes && !notes.some((note) => note.path === focusBranchPath)) {
+      setFocusBranchPath(null);
+      return;
+    }
+    if (lastFocusRef.current === focusBranchPath) {
+      return;
+    }
+    lastFocusRef.current = focusBranchPath;
+    const el = containerRef.current;
+    if (!el) {
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    applyViewport(fitViewport(layout.bounds, { width: rect.width, height: rect.height }, 90));
+  }, [focusBranchPath, layout, notes, applyViewport]);
 
   // ───────────── Загрузка данных ─────────────
 
@@ -504,6 +557,98 @@ export function GraphView({
     [spaceId, patchNote, load, onToast],
   );
 
+  const unpinNote = useCallback(
+    async (note: NoteSummary) => {
+      patchNote(note.path, { x: null, y: null });
+      try {
+        await api.unpinNote(spaceId, note.path);
+        onChanged();
+      } catch (caught) {
+        onToast(errorMessage(caught));
+        void load();
+      }
+    },
+    [spaceId, patchNote, load, onToast, onChanged],
+  );
+
+  const pinNote = useCallback(
+    async (note: NoteSummary) => {
+      const card = layoutRef.current.cards.get(note.path);
+      if (!card) {
+        return;
+      }
+      const x = card.x;
+      const y = card.y;
+      patchNote(note.path, { x, y });
+      try {
+        await api.setNotePositions(spaceId, [{ path: note.path, x, y }]);
+        onChanged();
+      } catch (caught) {
+        onToast(errorMessage(caught));
+        void load();
+      }
+    },
+    [spaceId, patchNote, load, onToast, onChanged],
+  );
+
+  const togglePin = useCallback(
+    (note: NoteSummary) => {
+      if (note.x !== null && note.y !== null) {
+        void unpinNote(note);
+      } else {
+        void pinNote(note);
+      }
+    },
+    [unpinNote, pinNote],
+  );
+
+  const setAllCollapsed = useCallback(
+    async (collapsed: boolean) => {
+      const list = notesRef.current ?? [];
+      const parents = new Set(
+        list.map((note) => note.parent).filter((parent): parent is string => parent !== null),
+      );
+      const targets = list.filter((note) => parents.has(note.path) && note.collapsed !== collapsed);
+      if (targets.length === 0) {
+        return;
+      }
+      setNotes((prev) =>
+        prev
+          ? prev.map((note) =>
+              targets.some((target) => target.path === note.path) ? { ...note, collapsed } : note,
+            )
+          : prev,
+      );
+      try {
+        await Promise.all(
+          targets.map((note) => api.setNoteCollapsed(spaceId, note.path, collapsed)),
+        );
+      } catch (caught) {
+        onToast(errorMessage(caught));
+        void load();
+      }
+    },
+    [spaceId, load, onToast],
+  );
+
+  const collapseAll = useCallback(() => {
+    void setAllCollapsed(true);
+  }, [setAllCollapsed]);
+
+  const expandAll = useCallback(() => {
+    void setAllCollapsed(false);
+  }, [setAllCollapsed]);
+
+  const focusBranch = useCallback(
+    (path: string) => {
+      setFocusBranchPath(path);
+      applySelection(new Set([path]));
+      setSelectedGroupId(null);
+      setMenu(null);
+    },
+    [applySelection],
+  );
+
   const applyColor = useCallback(
     async (paths: string[], color: string | null) => {
       if (paths.length === 0) {
@@ -650,7 +795,20 @@ export function GraphView({
     }
   }, [spaceId, applySelection, onChanged, load, onToast]);
 
-  const autoLayout = useCallback(async () => {
+  // Авто-раскладка пересобирает незакреплённые карточки, сохраняя закреплённые.
+  const autoLayout = useCallback(() => {
+    const next = (notesRef.current ?? []).map((note) => ({ ...note }));
+    setNotes(next);
+    const el = containerRef.current;
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      applyViewport(
+        fitViewport(layoutGraph(next).bounds, { width: rect.width, height: rect.height }, 90),
+      );
+    }
+  }, [applyViewport]);
+
+  const unpinAll = useCallback(async () => {
     try {
       await api.resetLayout(spaceId);
       const next = (notesRef.current ?? []).map((note) => ({ ...note, x: null, y: null }));
@@ -667,6 +825,75 @@ export function GraphView({
       onToast(errorMessage(caught));
     }
   }, [spaceId, applyViewport, onChanged, onToast]);
+
+  const ensureCardVisible = useCallback(
+    (path: string) => {
+      const el = containerRef.current;
+      const card = layoutRef.current.cards.get(path);
+      if (!el || !card) {
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const vp = viewportRef.current;
+      const left = card.x * vp.zoom + vp.panX;
+      const top = card.y * vp.zoom + vp.panY;
+      const right = left + card.width * vp.zoom;
+      const bottom = top + card.height * vp.zoom;
+      const margin = 48;
+      if (
+        left < margin ||
+        top < margin ||
+        right > rect.width - margin ||
+        bottom > rect.height - margin
+      ) {
+        const cx = (card.x + card.width / 2) * vp.zoom + vp.panX;
+        const cy = (card.y + card.height / 2) * vp.zoom + vp.panY;
+        applyViewport({
+          ...vp,
+          panX: vp.panX + rect.width / 2 - cx,
+          panY: vp.panY + rect.height / 2 - cy,
+        });
+      }
+    },
+    [applyViewport],
+  );
+
+  const navigateSelection = useCallback(
+    (direction: NavigateDirection) => {
+      const current =
+        selectionRef.current.size === 1 ? ([...selectionRef.current][0] ?? null) : null;
+      const next = findAdjacentCard(layoutRef.current.cards, current, direction);
+      if (!next) {
+        return;
+      }
+      applySelection(new Set([next]));
+      setSelectedGroupId(null);
+      ensureCardVisible(next);
+    },
+    [applySelection, ensureCardVisible],
+  );
+
+  const toggleSelectedCollapse = useCallback(() => {
+    const path = selectionRef.current.values().next().value as string | undefined;
+    if (!path) {
+      return;
+    }
+    const list = notesRef.current ?? [];
+    const note = list.find((item) => item.path === path);
+    const hasChildren = list.some((item) => item.parent === path);
+    if (note && hasChildren) {
+      void toggleCollapsed(note);
+    }
+  }, [toggleCollapsed]);
+
+  const focusSelectedBranch = useCallback(() => {
+    const path = selectionRef.current.values().next().value as string | undefined;
+    if (path) {
+      focusBranch(path);
+    } else {
+      onToast('Сначала выберите карточку');
+    }
+  }, [focusBranch, onToast]);
 
   // ───────────── Жесты: фон, карточки, группы ─────────────
 
@@ -1196,10 +1423,16 @@ export function GraphView({
     createNote,
     createChild,
     autoLayout,
+    unpinAll,
+    collapseAll,
+    expandAll,
+    focusSelectedBranch,
     fitView,
     groupSelected,
     openSelected,
     deleteSelected,
+    navigateSelection,
+    toggleSelectedCollapse,
     selectionRef,
     menuOpen: false,
   });
@@ -1208,10 +1441,16 @@ export function GraphView({
       createNote,
       createChild,
       autoLayout,
+      unpinAll,
+      collapseAll,
+      expandAll,
+      focusSelectedBranch,
       fitView,
       groupSelected,
       openSelected,
       deleteSelected,
+      navigateSelection,
+      toggleSelectedCollapse,
       selectionRef,
       menuOpen: menu !== null || prompt !== null || confirm !== null || moveNotePath !== null,
     };
@@ -1227,6 +1466,10 @@ export function GraphView({
       openSelected: () => actionsRef.current.openSelected(),
       openBranch: () => openBranchSelected(),
       focusNote: (path) => focusNote(path),
+      unpinAll: () => void actionsRef.current.unpinAll(),
+      collapseAll: () => actionsRef.current.collapseAll(),
+      expandAll: () => actionsRef.current.expandAll(),
+      focusSelectedBranch: () => actionsRef.current.focusSelectedBranch(),
     };
     return () => {
       handleRef.current = null;
@@ -1267,6 +1510,18 @@ export function GraphView({
         }
         event.preventDefault();
         actions.deleteSelected();
+      } else if (
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown'
+      ) {
+        event.preventDefault();
+        const direction = event.key.slice(5).toLowerCase() as NavigateDirection;
+        actions.navigateSelection(direction);
+      } else if (event.key === ' ' && actions.selectionRef.current.size > 0) {
+        event.preventDefault();
+        actions.toggleSelectedCollapse();
       } else if (event.key === 'Enter' && actions.selectionRef.current.size > 0) {
         event.preventDefault();
         actions.openSelected();
@@ -1330,6 +1585,25 @@ export function GraphView({
     return result;
   }, [links, layout]);
 
+  const selectedPath = selection.size === 1 ? ([...selection][0] ?? null) : null;
+  const ancestorPaths = useMemo(() => {
+    const result = new Set<string>();
+    if (!selectedPath || !notes) {
+      return result;
+    }
+    const byPath = new Map(notes.map((note) => [note.path, note]));
+    let current: string | null = selectedPath;
+    while (current && !result.has(current)) {
+      result.add(current);
+      current = byPath.get(current)?.parent ?? null;
+    }
+    return result;
+  }, [notes, selectedPath]);
+  const pinnedCount = (notes ?? []).filter((note) => note.x !== null && note.y !== null).length;
+  const focusNoteTitle = focusBranchPath
+    ? (notes?.find((note) => note.path === focusBranchPath)?.title ?? focusBranchPath)
+    : null;
+
   // ───────────── Рендер ─────────────
 
   const menuSelection =
@@ -1354,6 +1628,9 @@ export function GraphView({
     const hasChildren = childrenInfo.hasChildren(path);
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
+    const pinned = note.x !== null && note.y !== null;
+    const lowDetail = zoom < 0.45;
+    const showExcerpt = !lowDetail && zoom >= 0.55;
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
     // чтобы содержимое подстраивалось под новые ширину и высоту.
     const customSize = note.width !== null || note.height !== null;
@@ -1407,6 +1684,22 @@ export function GraphView({
             {note.title}
           </h3>
           <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
+            {pinned && (
+              <button
+                type="button"
+                data-no-drag
+                title="Открепить карточку"
+                aria-label="Открепить карточку"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void unpinNote(note);
+                }}
+                className="rounded-md p-[0.25em] text-accent transition-colors hover:bg-line/60"
+              >
+                <Pin className="size-[1em]" aria-hidden />
+              </button>
+            )}
             {note.favorite && <Star className="size-[1.1em] fill-accent text-accent" aria-hidden />}
             {hasChildren && (
               <button
@@ -1448,11 +1741,13 @@ export function GraphView({
             </button>
           </div>
         </div>
-        {note.expanded ? (
+        {lowDetail ? (
+          <div className="flex-1" />
+        ) : note.expanded ? (
           <div className="mt-[0.35em] min-h-0 flex-1 overflow-hidden px-[0.95em] pb-[0.8em] font-mono text-[0.8em] leading-[1.55] break-words whitespace-pre-wrap text-muted">
             {note.preview || 'Пустая заметка'}
           </div>
-        ) : note.excerpt ? (
+        ) : showExcerpt && note.excerpt ? (
           <p
             className={`${customSize ? '' : 'line-clamp-3 '}px-[0.95em] pt-[0.25em] pb-[0.8em] text-[0.85em] leading-[1.5] break-words text-muted`}
           >
@@ -1493,87 +1788,101 @@ export function GraphView({
     >
       <div className="absolute inset-0">
         {/* Группы под карточками */}
-        {groups.map((group) => {
-          const color = paletteColor(group.color);
-          const isSelectedGroup = selectedGroupId === group.id;
-          const zoom = viewport.zoom;
-          const gx = group.x * zoom + viewport.panX;
-          const gy = group.y * zoom + viewport.panY;
-          const gw = group.width * zoom;
-          const gh = group.height * zoom;
-          const labelSize = Math.max(9, Math.min(14, 11 * zoom));
-          return (
-            <div key={`group-box-${group.id}`}>
-              <div
-                className="absolute rounded-2xl border-2"
-                style={{
-                  left: gx,
-                  top: gy,
-                  width: gw,
-                  height: gh,
-                  borderColor: color ? withAlpha(color.hex, 0.6) : 'var(--line)',
-                  backgroundColor: color ? withAlpha(color.hex, 0.07) : 'var(--group-bg)',
-                  boxShadow: isSelectedGroup ? '0 0 0 2px var(--accent)' : undefined,
-                }}
-                onPointerDown={(event) => {
-                  if (event.button !== 0) {
-                    return;
-                  }
-                  event.stopPropagation();
-                  setSelectedGroupId(group.id);
-                  applySelection(new Set());
-                  setMenu(null);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSelectedGroupId(group.id);
-                  applySelection(new Set());
-                  setMenu({ kind: 'group', x: event.clientX, y: event.clientY, groupId: group.id });
-                }}
-              />
-              <div
-                data-no-drag
-                className="absolute z-[6] flex cursor-grab items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium whitespace-nowrap select-none"
-                style={{
-                  left: gx + 12,
-                  top: gy - 11,
-                  fontSize: `${labelSize}px`,
-                  lineHeight: 1.4,
-                  borderColor: color ? withAlpha(color.hex, 0.7) : 'var(--line)',
-                  backgroundColor: 'var(--panel)',
-                  color: color ? color.hex : 'var(--muted)',
-                }}
-                title="Перетащите, чтобы переместить группу. Двойной клик — переименовать."
-                onPointerDown={(event) => startGroupDrag(event, group)}
-                onDoubleClick={(event) => {
-                  event.stopPropagation();
-                  openRenameGroup(group);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSelectedGroupId(group.id);
-                  applySelection(new Set());
-                  setMenu({ kind: 'group', x: event.clientX, y: event.clientY, groupId: group.id });
-                }}
-              >
-                {group.label}
-              </div>
-              {isSelectedGroup && (
+        {groups
+          .filter((group) =>
+            (notes ?? []).some((note) => note.groupId === group.id && layout.cards.has(note.path)),
+          )
+          .map((group) => {
+            const color = paletteColor(group.color);
+            const isSelectedGroup = selectedGroupId === group.id;
+            const zoom = viewport.zoom;
+            const gx = group.x * zoom + viewport.panX;
+            const gy = group.y * zoom + viewport.panY;
+            const gw = group.width * zoom;
+            const gh = group.height * zoom;
+            const labelSize = Math.max(9, Math.min(14, 11 * zoom));
+            return (
+              <div key={`group-box-${group.id}`}>
+                <div
+                  className="absolute rounded-2xl border-2"
+                  style={{
+                    left: gx,
+                    top: gy,
+                    width: gw,
+                    height: gh,
+                    borderColor: color ? withAlpha(color.hex, 0.6) : 'var(--line)',
+                    backgroundColor: color ? withAlpha(color.hex, 0.07) : 'var(--group-bg)',
+                    boxShadow: isSelectedGroup ? '0 0 0 2px var(--accent)' : undefined,
+                  }}
+                  onPointerDown={(event) => {
+                    if (event.button !== 0) {
+                      return;
+                    }
+                    event.stopPropagation();
+                    setSelectedGroupId(group.id);
+                    applySelection(new Set());
+                    setMenu(null);
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSelectedGroupId(group.id);
+                    applySelection(new Set());
+                    setMenu({
+                      kind: 'group',
+                      x: event.clientX,
+                      y: event.clientY,
+                      groupId: group.id,
+                    });
+                  }}
+                />
                 <div
                   data-no-drag
-                  onPointerDown={(event) => startGroupResize(event, group)}
-                  title="Изменить размер группы"
-                  className="absolute z-[6] flex size-5 cursor-nwse-resize items-end justify-end p-1.5"
-                  style={{ left: gx + gw - 20, top: gy + gh - 20 }}
+                  className="absolute z-[6] flex cursor-grab items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium whitespace-nowrap select-none"
+                  style={{
+                    left: gx + 12,
+                    top: gy - 11,
+                    fontSize: `${labelSize}px`,
+                    lineHeight: 1.4,
+                    borderColor: color ? withAlpha(color.hex, 0.7) : 'var(--line)',
+                    backgroundColor: 'var(--panel)',
+                    color: color ? color.hex : 'var(--muted)',
+                  }}
+                  title="Перетащите, чтобы переместить группу. Двойной клик — переименовать."
+                  onPointerDown={(event) => startGroupDrag(event, group)}
+                  onDoubleClick={(event) => {
+                    event.stopPropagation();
+                    openRenameGroup(group);
+                  }}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSelectedGroupId(group.id);
+                    applySelection(new Set());
+                    setMenu({
+                      kind: 'group',
+                      x: event.clientX,
+                      y: event.clientY,
+                      groupId: group.id,
+                    });
+                  }}
                 >
-                  <span className="block size-2.5 rounded-br-[3px] border-r-2 border-b-2 border-accent" />
+                  {group.label}
                 </div>
-              )}
-            </div>
-          );
-        })}
+                {isSelectedGroup && (
+                  <div
+                    data-no-drag
+                    onPointerDown={(event) => startGroupResize(event, group)}
+                    title="Изменить размер группы"
+                    className="absolute z-[6] flex size-5 cursor-nwse-resize items-end justify-end p-1.5"
+                    style={{ left: gx + gw - 20, top: gy + gh - 20 }}
+                  >
+                    <span className="block size-2.5 rounded-br-[3px] border-r-2 border-b-2 border-accent" />
+                  </div>
+                )}
+              </div>
+            );
+          })}
 
         {/* Рёбра (координаты сразу экранные) */}
         <svg
@@ -1592,13 +1901,18 @@ export function GraphView({
             const ex = to.x * zoom + viewport.panX;
             const ey = (to.y + to.height / 2) * zoom + viewport.panY;
             const bend = Math.max(36, Math.abs(ex - sx) * 0.5);
+            const highlighted =
+              selectedPath !== null &&
+              (edge.source === selectedPath ||
+                (ancestorPaths.has(edge.source) && ancestorPaths.has(edge.target)));
             return (
               <path
                 key={`p-${edge.source}-${edge.target}`}
                 d={`M ${sx} ${sy} C ${sx + bend} ${sy}, ${ex - bend} ${ey}, ${ex} ${ey}`}
                 fill="none"
-                stroke="var(--edge)"
-                strokeWidth={1.5}
+                stroke={highlighted ? 'var(--accent)' : 'var(--edge)'}
+                strokeWidth={highlighted ? 2.4 : 1.5}
+                strokeLinecap="round"
               />
             );
           })}
@@ -1615,14 +1929,17 @@ export function GraphView({
             const endX = anchors.end.x * zoom + viewport.panX;
             const endY = anchors.end.y * zoom + viewport.panY;
             const midX = (startX + endX) / 2;
+            const linkHighlighted =
+              selectedPath !== null &&
+              (link.source === selectedPath || link.target === selectedPath);
             return (
               <path
                 key={`l-${link.key}`}
                 d={`M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`}
                 fill="none"
                 stroke="var(--accent)"
-                strokeOpacity={0.65}
-                strokeWidth={1.5}
+                strokeOpacity={linkHighlighted ? 1 : 0.45}
+                strokeWidth={linkHighlighted ? 2.2 : 1.5}
                 strokeDasharray="5 5"
               />
             );
@@ -1637,6 +1954,27 @@ export function GraphView({
           style={{ display: 'none' }}
         />
       </div>
+
+      {focusBranchPath && focusNoteTitle && (
+        <div
+          className="absolute top-4 left-4 z-30 flex items-center gap-2 rounded-xl border border-accent/50 bg-panel/95 px-3 py-2 text-xs text-ink shadow-xl backdrop-blur"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <Crosshair size={14} className="text-accent" aria-hidden />
+          <span className="max-w-[260px] truncate">Ветка: {focusNoteTitle}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setFocusBranchPath(null);
+              applySelection(new Set());
+            }}
+            title="Показать всё дерево"
+            className="ml-1 rounded-md border border-line px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-accent/50 hover:text-ink"
+          >
+            Выйти
+          </button>
+        </div>
+      )}
 
       {isEmpty && (
         <div
@@ -1725,12 +2063,22 @@ export function GraphView({
         </button>
         <button
           type="button"
-          title="Авто-раскладка"
+          title="Авто-раскладка (закреплённые карточки остаются на месте)"
           aria-label="Авто-раскладка"
-          onClick={() => void autoLayout()}
+          onClick={() => autoLayout()}
           className="flex size-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line/50 hover:text-ink"
         >
           <LayoutGrid size={14} aria-hidden />
+        </button>
+        <button
+          type="button"
+          title="Снять все закрепления"
+          aria-label="Снять все закрепления"
+          disabled={pinnedCount === 0}
+          onClick={() => void unpinAll()}
+          className="flex size-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line/50 hover:text-ink disabled:opacity-35"
+        >
+          <PinOff size={14} aria-hidden />
         </button>
       </div>
 
@@ -1769,10 +2117,36 @@ export function GraphView({
               <MenuItem
                 onClick={() => {
                   setMenu(null);
-                  void autoLayout();
+                  autoLayout();
                 }}
               >
                 <LayoutGrid size={13} aria-hidden /> Авто-раскладка
+              </MenuItem>
+              {pinnedCount > 0 && (
+                <MenuItem
+                  onClick={() => {
+                    setMenu(null);
+                    void unpinAll();
+                  }}
+                >
+                  <PinOff size={13} aria-hidden /> Снять все закрепления ({pinnedCount})
+                </MenuItem>
+              )}
+              <MenuItem
+                onClick={() => {
+                  setMenu(null);
+                  collapseAll();
+                }}
+              >
+                <ChevronsDownUp size={13} aria-hidden /> Свернуть все ветки
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setMenu(null);
+                  expandAll();
+                }}
+              >
+                <ChevronsUpDown size={13} aria-hidden /> Развернуть все ветки
               </MenuItem>
               <MenuItem
                 onClick={() => {
@@ -1890,6 +2264,29 @@ export function GraphView({
                       <FolderMinus size={13} aria-hidden /> Убрать из группы
                     </MenuItem>
                   )}
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      togglePin(menuNote);
+                    }}
+                  >
+                    {menuNote.x !== null && menuNote.y !== null ? (
+                      <PinOff size={13} aria-hidden />
+                    ) : (
+                      <Pin size={13} aria-hidden />
+                    )}
+                    {menuNote.x !== null && menuNote.y !== null
+                      ? 'Открепить карточку'
+                      : 'Закрепить карточку'}
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      focusBranch(menuNote.path);
+                    }}
+                  >
+                    <Crosshair size={13} aria-hidden /> Сфокусироваться на ветке
+                  </MenuItem>
                 </>
               )}
               <div className="my-1 border-t border-line" />

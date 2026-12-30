@@ -73,6 +73,7 @@ export const api = {
     invoke<void>('set_note_size', { spaceId, path, width, height }),
   setNotePositions: (spaceId: string, positions: CardPosition[]) =>
     invoke<void>('set_note_positions', { spaceId, positions }),
+  unpinNote: (spaceId: string, path: string) => invoke<void>('unpin_note', { spaceId, path }),
   resetLayout: (spaceId: string) => invoke<void>('reset_layout', { spaceId }),
   toggleFavorite: (spaceId: string, path: string) =>
     invoke<boolean>('toggle_favorite', { spaceId, path }),

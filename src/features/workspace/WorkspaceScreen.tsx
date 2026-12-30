@@ -759,6 +759,26 @@ export function WorkspaceScreen({
           run: () => graphRef.current?.autoLayout(),
         },
         {
+          id: 'unpin-all',
+          title: 'Снять все закрепления карточек',
+          run: () => graphRef.current?.unpinAll(),
+        },
+        {
+          id: 'collapse-all',
+          title: 'Свернуть все ветки',
+          run: () => graphRef.current?.collapseAll(),
+        },
+        {
+          id: 'expand-all',
+          title: 'Развернуть все ветки',
+          run: () => graphRef.current?.expandAll(),
+        },
+        {
+          id: 'focus-branch',
+          title: 'Сфокусироваться на выбранной ветке',
+          run: () => graphRef.current?.focusSelectedBranch(),
+        },
+        {
           id: 'fit',
           title: 'Показать весь граф',
           run: () => graphRef.current?.fitView(),

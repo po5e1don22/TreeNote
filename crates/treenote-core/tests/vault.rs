@@ -663,6 +663,22 @@ fn layout_metadata_groups_favorites_and_links_work() {
     assert!(links.iter().any(|l| l.target == b.path && l.embedded));
     assert!(links.iter().all(|l| l.source == d.path));
 
+    // Открепление одной карточки сбрасывает только её ручную позицию.
+    vault.unpin_note(&space.id, &a.path).unwrap();
+    let after_unpin = vault.list_notes(&space.id).unwrap();
+    assert!(after_unpin
+        .iter()
+        .find(|n| n.path == a.path)
+        .unwrap()
+        .x
+        .is_none());
+    assert!(after_unpin
+        .iter()
+        .find(|n| n.path == b.path)
+        .unwrap()
+        .x
+        .is_some());
+
     // Авто-раскладка очищает ручные позиции, но не трогает размеры и группы.
     vault.reset_layout(&space.id).unwrap();
     assert!(vault
