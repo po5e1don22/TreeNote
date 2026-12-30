@@ -1,6 +1,6 @@
 [package]
 name = "treenote"
-version = "0.1.0"
+version = "0.2.0"
 description = "TreeNote — локальные заметки как визуальное дерево карточек"
 authors = ["po5e1don22"]
 license = "MIT"
