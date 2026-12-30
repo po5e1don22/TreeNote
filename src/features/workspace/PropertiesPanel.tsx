@@ -19,6 +19,7 @@ interface PropertiesPanelProps {
   onToggleCollapsed: () => void;
   /** Счётчик запросов «добавить свойство» из панели инструментов. */
   addRequest?: number;
+  onOpenTag?: (tag: string) => void;
 }
 
 function splitInputValues(value: string): string[] {
@@ -38,23 +39,36 @@ function kindForEdit(previous: PropertyKind, values: string[]): PropertyKind {
   return previous;
 }
 
-function PropertyValue({ property }: { property: FrontmatterProperty }) {
+function PropertyValue({
+  property,
+  onOpenTag,
+}: {
+  property: FrontmatterProperty;
+  onOpenTag?: (tag: string) => void;
+}) {
   if (property.values.length === 0) {
     return <span className="text-muted/60">—</span>;
   }
   if (property.kind === 'tags' || property.kind === 'aliases' || property.kind === 'list') {
     return (
       <span className="flex flex-wrap gap-1.5">
-        {property.values.map((value, index) => (
-          <span
-            key={`${value}-${index}`}
-            className={
-              property.kind === 'tags' ? 'property-pill property-pill-accent' : 'property-pill'
-            }
-          >
-            {value}
-          </span>
-        ))}
+        {property.values.map((value, index) =>
+          property.kind === 'tags' ? (
+            <button
+              key={`${value}-${index}`}
+              type="button"
+              onClick={() => onOpenTag?.(value.replace(/^#/, ''))}
+              title="Показать заметки с этим тегом"
+              className="property-pill property-pill-accent cursor-pointer transition-opacity hover:opacity-80"
+            >
+              {value}
+            </button>
+          ) : (
+            <span key={`${value}-${index}`} className="property-pill">
+              {value}
+            </span>
+          ),
+        )}
       </span>
     );
   }
@@ -83,6 +97,7 @@ export function PropertiesPanel({
   collapsed,
   onToggleCollapsed,
   addRequest = 0,
+  onOpenTag,
 }: PropertiesPanelProps) {
   const info = useMemo(() => parseFrontmatter(content), [content]);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -249,7 +264,7 @@ export function PropertiesPanel({
                     className="w-full rounded-md border border-accent/50 bg-panel px-2 py-0.5 text-xs text-ink outline-none"
                   />
                 ) : (
-                  <PropertyValue property={property} />
+                  <PropertyValue property={property} onOpenTag={onOpenTag} />
                 )}
               </div>
               <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">

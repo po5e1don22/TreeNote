@@ -983,3 +983,65 @@ fn attachments_copy_dedupe_link_without_copy_and_cleanup() {
     assert!(!dir.path().join("Inbox/attachments/Картинка-2.png").exists());
     assert!(!dir.path().join("Inbox/attachments/image.png").exists());
 }
+
+#[test]
+fn search_finds_word_forms_titles_across_spaces_and_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space_a = vault.create_space("Работа").unwrap();
+    let space_b = vault.create_space("Личное").unwrap();
+
+    let note_a = vault
+        .create_note(&space_a.id, "Заметка о проекте", None)
+        .unwrap();
+    vault
+        .save_note(
+            &space_a.id,
+            &note_a.path,
+            "---\ntags: [работа, идеи]\n---\n# Заголовок\n\nЗдесь описаны заметки и проекты. #важное\n",
+            None,
+        )
+        .unwrap();
+    let note_b = vault.create_note(&space_b.id, "Дневник", None).unwrap();
+    vault
+        .save_note(
+            &space_b.id,
+            &note_b.path,
+            "Сегодня думал про заметку и новый проект. #идеи\n",
+            None,
+        )
+        .unwrap();
+
+    // Словоформа запроса «заметк» находит «заметки» и «заметку» в обоих пространствах.
+    let hits = vault.search_vault("заметк", None).unwrap();
+    let paths: Vec<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+    assert!(paths.contains(&note_a.path.as_str()));
+    assert!(paths.contains(&note_b.path.as_str()));
+    // Заголовочное совпадение выше по рангу.
+    assert_eq!(hits[0].path, note_a.path);
+    assert!(hits[0].snippet.contains("заметк"));
+
+    // Фильтр по пространству.
+    let scoped = vault.search_vault("проект", Some(&space_b.id)).unwrap();
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].space_name, "Личное");
+
+    // Нечёткий поиск по заголовку с опечаткой.
+    let fuzzy = vault.search_vault("зметка", Some(&space_a.id)).unwrap();
+    assert!(fuzzy
+        .iter()
+        .any(|hit| hit.path == note_a.path && hit.kind == "title"));
+
+    // Теги из frontmatter и текста.
+    let tags = vault.list_tags(None).unwrap();
+    let tag_names: Vec<&str> = tags.iter().map(|tag| tag.tag.as_str()).collect();
+    assert!(tag_names.contains(&"работа"));
+    assert!(tag_names.contains(&"идеи"));
+    assert!(tag_names.contains(&"важное"));
+
+    let by_tag = vault.search_vault("#идеи", None).unwrap();
+    assert_eq!(by_tag.len(), 2);
+    let scoped_tag = vault.notes_by_tag("работа", Some(&space_a.id)).unwrap();
+    assert_eq!(scoped_tag.len(), 1);
+    assert_eq!(scoped_tag[0].path, note_a.path);
+}

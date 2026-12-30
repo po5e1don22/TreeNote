@@ -14,6 +14,7 @@ pub mod filenames;
 pub mod index;
 pub mod markdown;
 pub mod model;
+pub mod search;
 pub mod util;
 pub mod vault;
 pub mod watcher;

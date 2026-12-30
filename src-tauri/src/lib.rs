@@ -606,6 +606,41 @@ async fn cleanup_unused_attachments(
     .await
 }
 
+#[tauri::command]
+async fn search_vault(
+    state: State<'_, AppState>,
+    query: String,
+    space_id: Option<String>,
+) -> Result<Vec<SearchHit>, String> {
+    with_backend(state, move |backend| {
+        backend.vault()?.search_vault(&query, space_id.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn notes_by_tag(
+    state: State<'_, AppState>,
+    tag: String,
+    space_id: Option<String>,
+) -> Result<Vec<SearchHit>, String> {
+    with_backend(state, move |backend| {
+        backend.vault()?.notes_by_tag(&tag, space_id.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_tags(
+    state: State<'_, AppState>,
+    space_id: Option<String>,
+) -> Result<Vec<TagInfo>, String> {
+    with_backend(state, move |backend| {
+        backend.vault()?.list_tags(space_id.as_deref())
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -670,7 +705,10 @@ pub fn run() {
             set_space_icon,
             import_attachment,
             save_attachment_bytes,
-            cleanup_unused_attachments
+            cleanup_unused_attachments,
+            search_vault,
+            notes_by_tag,
+            list_tags
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить TreeNote");

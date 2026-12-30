@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renderMarkdown, stripFrontmatter } from './markdown';
+import { renderInlineMarkdown, renderMarkdown, stripFrontmatter } from './markdown';
 
 describe('stripFrontmatter', () => {
   it('removes leading YAML frontmatter only', () => {
@@ -68,6 +68,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('Скрытый текст');
     expect(html).toContain('</details>');
     expect(html).toContain('class="callout callout-danger" data-callout="danger"');
+  });
+
+  it('renders inline markdown for table cells', () => {
+    const html = renderInlineMarkdown('**План** и `код`, ==идеи==');
+    expect(html).toContain('<strong>План</strong>');
+    expect(html).toContain('<code>код</code>');
+    expect(html).toContain('<mark>идеи</mark>');
   });
 
   it('highlights fenced code with language label and copy button', () => {

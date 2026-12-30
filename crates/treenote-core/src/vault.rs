@@ -1700,6 +1700,185 @@ impl Vault {
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
     }
 
+    // ───────────────────────── Поиск и теги ─────────────────────────
+
+    /// Поиск по заголовкам (нечётко) и содержимому (полнотекстово, со стеммингом).
+    /// Если запрос начинается с `#`, ищет заметки с указанным тегом.
+    pub fn search_vault(&self, query: &str, space_id: Option<&str>) -> Result<Vec<SearchHit>> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(tag) = trimmed.strip_prefix('#') {
+            if !tag.trim().is_empty() && !tag.chars().any(char::is_whitespace) {
+                return self.notes_by_tag(tag, space_id);
+            }
+        }
+        let q_lower = trimmed.to_lowercase();
+        let stems = crate::search::stem_tokens(trimmed);
+        let mut merged: HashMap<(String, String), SearchHit> = HashMap::new();
+
+        for (sid, path, title, modified_at) in self.index.list_titles(space_id)? {
+            if let Some(score) = crate::search::fuzzy_title_score(&q_lower, &title) {
+                let space_name = self
+                    .spaces
+                    .iter()
+                    .find(|space| space.id == sid)
+                    .map(|space| space.name.clone())
+                    .unwrap_or_default();
+                let indexed = self.index.get_note(&sid, &path)?;
+                let (snippet, highlights) = indexed
+                    .as_ref()
+                    .map(|note| crate::search::make_snippet(&note.plain_text, &stems))
+                    .unwrap_or_default();
+                merged.insert(
+                    (sid.clone(), path.clone()),
+                    SearchHit {
+                        space_id: sid,
+                        space_name,
+                        path,
+                        title,
+                        kind: "title".to_string(),
+                        score,
+                        snippet,
+                        highlights,
+                        modified_at,
+                    },
+                );
+            }
+        }
+
+        if !stems.is_empty() {
+            let match_query = stems
+                .iter()
+                .map(|stem| format!("{stem}*"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let rows = self.index.search_fts(&match_query, space_id)?;
+            for (rank, (sid, path, title, plain_text)) in rows.into_iter().enumerate() {
+                let space_name = self
+                    .spaces
+                    .iter()
+                    .find(|space| space.id == sid)
+                    .map(|space| space.name.clone())
+                    .unwrap_or_default();
+                let (snippet, highlights) = crate::search::make_snippet(&plain_text, &stems);
+                let content_score = 78.0 - rank as f64 * 0.15;
+                let modified_at = self
+                    .index
+                    .get_note(&sid, &path)?
+                    .map(|note| note.modified_at)
+                    .unwrap_or(0);
+                if let Some(existing) = merged.get_mut(&(sid.clone(), path.clone())) {
+                    existing.score = existing.score.max(content_score) + 15.0;
+                    if existing.snippet.is_empty() {
+                        existing.snippet = snippet;
+                        existing.highlights = highlights;
+                    }
+                } else {
+                    merged.insert(
+                        (sid.clone(), path.clone()),
+                        SearchHit {
+                            space_id: sid,
+                            space_name,
+                            path,
+                            title,
+                            kind: "content".to_string(),
+                            score: content_score,
+                            snippet,
+                            highlights,
+                            modified_at,
+                        },
+                    );
+                }
+            }
+        }
+
+        let mut hits: Vec<SearchHit> = merged.into_values().collect();
+        hits.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.modified_at.cmp(&a.modified_at))
+        });
+        hits.truncate(60);
+        Ok(hits)
+    }
+
+    /// Заметки с указанным тегом (из frontmatter `tags` или текст `#тег`).
+    pub fn notes_by_tag(&self, raw_tag: &str, space_id: Option<&str>) -> Result<Vec<SearchHit>> {
+        let Some(tag) = crate::search::normalize_tag_filter(raw_tag) else {
+            return Ok(Vec::new());
+        };
+        let stems = crate::search::stem_tokens(&tag);
+        let mut hits = Vec::new();
+        for space in &self.spaces {
+            if let Some(filter) = space_id {
+                if space.id.as_str() != filter {
+                    continue;
+                }
+            }
+            for path in space.notes.keys() {
+                let full = self.root.join(&space.name).join(path);
+                let Ok(content) = read_text_lossy(&full) else {
+                    continue;
+                };
+                if !crate::search::extract_tags(&content)
+                    .iter()
+                    .any(|item| item == &tag)
+                {
+                    continue;
+                }
+                let indexed = self.index.get_note(&space.id, path)?;
+                let plain_text = indexed
+                    .as_ref()
+                    .map(|note| note.plain_text.as_str())
+                    .unwrap_or("");
+                let (snippet, highlights) = crate::search::make_snippet(plain_text, &stems);
+                hits.push(SearchHit {
+                    space_id: space.id.clone(),
+                    space_name: space.name.clone(),
+                    path: path.clone(),
+                    title: note_title(path),
+                    kind: "tag".to_string(),
+                    score: 1.0,
+                    snippet,
+                    highlights,
+                    modified_at: indexed.map(|note| note.modified_at).unwrap_or(0),
+                });
+            }
+        }
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.modified_at));
+        Ok(hits)
+    }
+
+    /// Все теги хранилища (или одного пространства) с количеством заметок.
+    pub fn list_tags(&self, space_id: Option<&str>) -> Result<Vec<TagInfo>> {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for space in &self.spaces {
+            if let Some(filter) = space_id {
+                if space.id.as_str() != filter {
+                    continue;
+                }
+            }
+            for path in space.notes.keys() {
+                let full = self.root.join(&space.name).join(path);
+                let Ok(content) = read_text_lossy(&full) else {
+                    continue;
+                };
+                for tag in crate::search::extract_tags(&content) {
+                    *counts.entry(tag).or_insert(0) += 1;
+                }
+            }
+        }
+        let mut tags: Vec<TagInfo> = counts
+            .into_iter()
+            .map(|(tag, count)| TagInfo { tag, count })
+            .collect();
+        tags.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.tag.cmp(&b.tag)));
+        Ok(tags)
+    }
+
     // ───────────────────────── Вложения ─────────────────────────
 
     /// Импортирует файл как вложение пространства.

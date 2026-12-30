@@ -159,6 +159,15 @@ pub fn plain_text(content: &str) -> String {
             }
             continue;
         }
+        let trimmed_line = raw.trim();
+        let is_table_separator = trimmed_line.starts_with('|')
+            && trimmed_line.ends_with('|')
+            && trimmed_line
+                .chars()
+                .all(|ch| matches!(ch, '|' | '-' | ':' | ' '));
+        if is_table_separator {
+            continue;
+        }
         let inline = strip_inline(raw);
         let without_prefix = strip_block_prefix(&inline);
         let text = without_prefix.trim();
@@ -175,7 +184,7 @@ fn strip_inline(line: &str) -> String {
     text = wikilinks_as_display_text(&text);
     text = strip_html_tags(&text);
     text.chars()
-        .filter(|ch| !matches!(ch, '*' | '_' | '~' | '`'))
+        .filter(|ch| !matches!(ch, '*' | '_' | '~' | '`' | '=' | '|'))
         .collect()
 }
 

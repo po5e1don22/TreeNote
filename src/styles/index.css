@@ -1065,3 +1065,67 @@ html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
     48px 0;
   background-repeat: no-repeat;
 }
+
+/* Инлайн-форматирование в ячейках таблиц Live Preview */
+.cm-table-editor th strong,
+.cm-table-editor td strong {
+  font-weight: 700;
+  color: var(--fmt-strong, var(--ink));
+}
+.cm-table-editor th em,
+.cm-table-editor td em {
+  font-style: italic;
+  color: var(--fmt-em, var(--ink));
+}
+.cm-table-editor th s,
+.cm-table-editor td s {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.cm-table-editor th code,
+.cm-table-editor td code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  border-radius: 5px;
+  padding: 1px 5px;
+  background: var(--accent-soft);
+  color: var(--fmt-code, var(--ink));
+}
+.cm-table-editor th mark,
+.cm-table-editor td mark {
+  background: rgb(217 166 90 / 0.28);
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+.cm-table-editor th a,
+.cm-table-editor td a {
+  color: var(--link-external);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cm-table-editor th .wikilink,
+.cm-table-editor td .wikilink {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.cm-table-editor th .tag,
+.cm-table-editor td .tag {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 5px;
+  padding: 0 5px;
+}
+
+/* Поиск внутри документа */
+.doc-search-hit {
+  background: rgb(217 166 90 / 0.3);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0;
+}
+.doc-search-current {
+  background: var(--accent);
+  color: var(--canvas);
+}

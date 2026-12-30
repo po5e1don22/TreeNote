@@ -13,6 +13,8 @@ import type {
   RenameResult,
   RestoreResult,
   SaveResult,
+  SearchHit,
+  TagInfo,
   SpaceInfo,
   TrashEntrySummary,
   UiState,
@@ -116,6 +118,12 @@ export const api = {
     invoke<AttachmentInfo>('save_attachment_bytes', { spaceId, fileName, bytes }),
   cleanupUnusedAttachments: (spaceId: string) =>
     invoke<number>('cleanup_unused_attachments', { spaceId }),
+
+  searchVault: (query: string, spaceId: string | null = null) =>
+    invoke<SearchHit[]>('search_vault', { query, spaceId }),
+  notesByTag: (tag: string, spaceId: string | null = null) =>
+    invoke<SearchHit[]>('notes_by_tag', { tag, spaceId }),
+  listTags: (spaceId: string | null = null) => invoke<TagInfo[]>('list_tags', { spaceId }),
 
   /** Открывает внешнюю ссылку в системном браузере. */
   openUrl: (url: string) => openExternalUrl(url),

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -11,6 +12,8 @@ import {
 import {
   Bold,
   BookOpen,
+  ChevronDown,
+  ChevronUp,
   Code,
   Code2,
   FunctionSquare,
@@ -31,6 +34,7 @@ import {
   Minus,
   Pencil,
   Quote,
+  Search,
   Sigma,
   Star,
   Strikethrough,
@@ -38,6 +42,7 @@ import {
   Table,
   Trash2,
   Workflow,
+  X,
 } from 'lucide-react';
 
 import { open } from '@tauri-apps/plugin-dialog';
@@ -51,7 +56,7 @@ import {
   type MarkdownEditorHandle,
 } from '../editor/MarkdownEditor';
 import { PropertiesPanel } from './PropertiesPanel';
-import type { FormatAction } from '../editor/formatting';
+import { applyFormatToText, matchFormatShortcut, type FormatAction } from '../editor/formatting';
 import { api } from '../../lib/api';
 import { hydrateAttachmentImages, setAttachmentContext } from '../../lib/attachments';
 import { copyToClipboard } from '../../lib/clipboard';
@@ -78,6 +83,124 @@ const SAVE_CLASSES: Record<SaveState, string> = {
   saved: 'text-accent',
   error: 'text-red-400',
 };
+
+const TABLE_INLINE_ACTIONS = new Set<FormatAction>([
+  'bold',
+  'italic',
+  'strike',
+  'highlight',
+  'inline-code',
+  'link',
+  'wikilink',
+  'math-inline',
+]);
+
+/** Применяет инлайн-форматирование к выделению внутри редактируемой ячейки таблицы. */
+function applyFormatInTableCell(action: FormatAction): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  const cell = active?.closest?.('[data-row][data-col]') as HTMLElement | null;
+  if (!cell || !cell.isContentEditable) {
+    return false;
+  }
+  if (!TABLE_INLINE_ACTIONS.has(action)) {
+    return true;
+  }
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) {
+    return true;
+  }
+  const range = selection.getRangeAt(0);
+  if (!cell.contains(range.commonAncestorContainer)) {
+    return true;
+  }
+  const pre = document.createRange();
+  pre.selectNodeContents(cell);
+  pre.setEnd(range.startContainer, range.startOffset);
+  const start = pre.toString().length;
+  const selected = range.toString();
+  const end = start + selected.length;
+  const source = cell.textContent ?? cell.dataset.source ?? '';
+  const edit = applyFormatToText(source, start, end, action);
+  if (edit.text === source) {
+    return true;
+  }
+  cell.textContent = edit.text;
+  cell.dataset.editing = '1';
+  cell.dataset.source = edit.text;
+  const textNode = cell.firstChild;
+  if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+    const node = textNode as Text;
+    const r = document.createRange();
+    r.setStart(node, Math.min(edit.from, node.length));
+    r.setEnd(node, Math.min(edit.to, node.length));
+    selection.removeAllRanges();
+    selection.addRange(r);
+  }
+  return true;
+}
+
+function clearReadingSearchMarks(container: HTMLElement | null): void {
+  if (!container) {
+    return;
+  }
+  container.querySelectorAll('mark.doc-search-hit').forEach((mark) => {
+    const parent = mark.parentNode;
+    if (!parent) {
+      return;
+    }
+    parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark);
+    parent.normalize();
+  });
+}
+
+function highlightReadingSearch(container: HTMLElement | null, query: string): void {
+  if (!container) {
+    return;
+  }
+  clearReadingSearchMarks(container);
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return;
+  }
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const nodes: Text[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const text = node.nodeValue ?? '';
+    if (!text || !text.toLowerCase().includes(needle)) {
+      continue;
+    }
+    if (node.parentElement?.closest('.mermaid-diagram')) {
+      continue;
+    }
+    nodes.push(node);
+  }
+  for (const node of nodes) {
+    const text = node.nodeValue ?? '';
+    const lower = text.toLowerCase();
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    let found = lower.indexOf(needle, cursor);
+    if (found === -1) {
+      continue;
+    }
+    while (found !== -1) {
+      if (found > cursor) {
+        fragment.append(document.createTextNode(text.slice(cursor, found)));
+      }
+      const mark = document.createElement('mark');
+      mark.className = 'doc-search-hit';
+      mark.textContent = text.slice(found, found + needle.length);
+      fragment.append(mark);
+      cursor = found + needle.length;
+      found = lower.indexOf(needle, cursor);
+    }
+    if (cursor < text.length) {
+      fragment.append(document.createTextNode(text.slice(cursor)));
+    }
+    node.parentNode?.replaceChild(fragment, node);
+  }
+}
 
 const AUTOSAVE_DELAY_MS = 700;
 
@@ -121,6 +244,7 @@ interface NoteEditorProps {
   onDeleted: () => void;
   onOpenGraph: () => void;
   onOpenNote: (spaceId: string, path: string) => void;
+  onOpenTag: (tag: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
   spaceDir: string;
@@ -142,6 +266,7 @@ export function NoteEditor({
   onDeleted,
   onOpenGraph,
   onOpenNote,
+  onOpenTag,
   onToast,
   onChanged,
   spaceDir,
@@ -164,6 +289,11 @@ export function NoteEditor({
     name: string;
   } | null>(null);
   const [addPropertyRequest, setAddPropertyRequest] = useState(0);
+  const [docSearchOpen, setDocSearchOpen] = useState(false);
+  const [docSearchQuery, setDocSearchQuery] = useState('');
+  const [docSearchIndex, setDocSearchIndex] = useState(0);
+  const docSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const readingSearchMarksRef = useRef<HTMLElement[]>([]);
 
   const docRef = useRef<NoteDocument | null>(null);
   const contentRef = useRef('');
@@ -389,6 +519,22 @@ export function NoteEditor({
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
         return;
       }
+      if (event.code === 'KeyF' && !event.shiftKey) {
+        if (
+          document.querySelector('[data-command-palette]') !== null ||
+          document.querySelector('[data-modal-backdrop]') !== null ||
+          document.querySelector('[data-search-dialog]') !== null
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setDocSearchOpen(true);
+        window.requestAnimationFrame(() => {
+          docSearchInputRef.current?.focus();
+          docSearchInputRef.current?.select();
+        });
+        return;
+      }
       if (event.code !== 'KeyE') {
         return;
       }
@@ -538,6 +684,96 @@ export function NoteEditor({
     }
   }, [mode]);
 
+  // Ctrl+B/I/… внутри редактируемой ячейки таблицы.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) {
+        return;
+      }
+      const action = matchFormatShortcut(event);
+      if (action && applyFormatInTableCell(action)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
+
+  const docSearchMatches = useMemo(() => {
+    const needle = docSearchQuery.trim().toLowerCase();
+    if (!docSearchOpen || !needle) {
+      return [] as Array<[number, number]>;
+    }
+    const haystack = content.toLowerCase();
+    const matches: Array<[number, number]> = [];
+    let position = 0;
+    while (matches.length < 2000) {
+      const found = haystack.indexOf(needle, position);
+      if (found === -1) {
+        break;
+      }
+      matches.push([found, found + needle.length]);
+      position = found + Math.max(1, needle.length);
+    }
+    return matches;
+  }, [content, docSearchOpen, docSearchQuery]);
+
+  const activeDocSearchIndex =
+    docSearchMatches.length === 0 ? 0 : Math.min(docSearchIndex, docSearchMatches.length - 1);
+
+  const stepDocSearch = (delta: number) => {
+    if (docSearchMatches.length === 0) {
+      return;
+    }
+    setDocSearchIndex(
+      (index) =>
+        (Math.min(index, docSearchMatches.length - 1) + delta + docSearchMatches.length) %
+        docSearchMatches.length,
+    );
+  };
+
+  const closeDocSearch = () => {
+    setDocSearchOpen(false);
+    clearReadingSearchMarks(readingRef.current);
+    readingSearchMarksRef.current = [];
+  };
+
+  useEffect(() => {
+    if (mode !== 'read') {
+      return;
+    }
+    if (!docSearchOpen || !docSearchQuery.trim()) {
+      clearReadingSearchMarks(readingRef.current);
+      readingSearchMarksRef.current = [];
+      return;
+    }
+    highlightReadingSearch(readingRef.current, docSearchQuery);
+    readingSearchMarksRef.current = Array.from(
+      readingRef.current?.querySelectorAll<HTMLElement>('mark.doc-search-hit') ?? [],
+    );
+  }, [mode, content, docSearchOpen, docSearchQuery]);
+
+  useEffect(() => {
+    if (!docSearchOpen || docSearchMatches.length === 0) {
+      return;
+    }
+    const current = activeDocSearchIndex;
+    if (mode === 'edit') {
+      const match = docSearchMatches[current];
+      if (match) {
+        editorHandleRef.current?.selectRange(match[0], match[1]);
+      }
+    } else {
+      const marks = readingSearchMarksRef.current;
+      marks.forEach((mark, index) => {
+        mark.classList.toggle('doc-search-current', index === current);
+      });
+      const mark = marks[current % Math.max(1, marks.length)];
+      mark?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [mode, docSearchOpen, docSearchQuery, docSearchIndex, docSearchMatches, activeDocSearchIndex]);
+
   useEffect(() => {
     if (mode === 'read') {
       void renderMermaidDiagrams(readingRef.current);
@@ -644,6 +880,15 @@ export function NoteEditor({
 
   const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    const tagEl = target.closest<HTMLElement>('.tag');
+    if (tagEl) {
+      const raw = (tagEl.textContent ?? '').replace(/^#/, '').trim();
+      if (raw) {
+        event.preventDefault();
+        onOpenTag(raw);
+        return;
+      }
+    }
     const wikilink = target.closest<HTMLElement>('.wikilink');
     if (wikilink) {
       event.preventDefault();
@@ -742,6 +987,21 @@ export function NoteEditor({
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
+            title="Поиск в заметке (Ctrl+F)"
+            aria-label="Поиск в заметке"
+            onClick={() => {
+              setDocSearchOpen(true);
+              window.requestAnimationFrame(() => {
+                docSearchInputRef.current?.focus();
+                docSearchInputRef.current?.select();
+              });
+            }}
+            className="rounded-lg p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+          >
+            <Search size={15} aria-hidden />
+          </button>
+          <button
+            type="button"
             title={mode === 'edit' ? 'Режим чтения (Ctrl+E)' : 'Редактирование (Ctrl+E)'}
             aria-label={mode === 'edit' ? 'Режим чтения' : 'Редактирование'}
             onClick={toggleMode}
@@ -808,7 +1068,11 @@ export function NoteEditor({
                 title={title}
                 aria-label={title}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => editorHandleRef.current?.applyFormat(action)}
+                onClick={() => {
+                  if (!applyFormatInTableCell(action)) {
+                    editorHandleRef.current?.applyFormat(action);
+                  }
+                }}
                 className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
               >
                 <Icon size={15} aria-hidden />
@@ -845,7 +1109,72 @@ export function NoteEditor({
         collapsed={propertiesCollapsed}
         onToggleCollapsed={onTogglePropertiesCollapsed}
         addRequest={addPropertyRequest}
+        onOpenTag={onOpenTag}
       />
+
+      {docSearchOpen && (
+        <div className="doc-search-bar flex shrink-0 items-center gap-2 border-b border-line bg-panel/30 px-5 py-1.5">
+          <Search size={14} className="shrink-0 text-muted" aria-hidden />
+          <input
+            ref={docSearchInputRef}
+            autoFocus
+            value={docSearchQuery}
+            onChange={(event) => {
+              setDocSearchQuery(event.target.value);
+              setDocSearchIndex(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                stepDocSearch(event.shiftKey ? -1 : 1);
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeDocSearch();
+              }
+            }}
+            placeholder="Поиск в заметке…"
+            aria-label="Поиск в текущей заметке"
+            spellCheck={false}
+            className="min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-muted/60"
+          />
+          <span className="shrink-0 font-mono text-[11px] text-muted">
+            {docSearchQuery.trim()
+              ? docSearchMatches.length > 0
+                ? `${activeDocSearchIndex + 1} из ${docSearchMatches.length}`
+                : 'Нет совпадений'
+              : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => stepDocSearch(-1)}
+            disabled={docSearchMatches.length === 0}
+            title="Предыдущее совпадение (Shift+Enter)"
+            aria-label="Предыдущее совпадение"
+            className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink disabled:opacity-40"
+          >
+            <ChevronUp size={14} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={() => stepDocSearch(1)}
+            disabled={docSearchMatches.length === 0}
+            title="Следующее совпадение (Enter)"
+            aria-label="Следующее совпадение"
+            className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink disabled:opacity-40"
+          >
+            <ChevronDown size={14} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={closeDocSearch}
+            title="Закрыть поиск (Esc)"
+            aria-label="Закрыть поиск в заметке"
+            className="rounded-md p-1 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         <div ref={contentWrapRef} className="min-w-0 flex-1">
@@ -859,6 +1188,7 @@ export function NoteEditor({
               onOpenWikilink={openWikilink}
               onOpenUrl={(url) => void openExternalUrl(url)}
               onPasteImage={handlePasteImage}
+              onOpenTag={onOpenTag}
             />
           ) : (
             <div
