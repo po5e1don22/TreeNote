@@ -4,6 +4,7 @@ import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 import type {
   AppSettings,
   AttachmentInfo,
+  BackupInfo,
   CardPosition,
   DeleteResult,
   FavoriteNoteInfo,
@@ -12,6 +13,7 @@ import type {
   NoteDocument,
   NoteSummary,
   RenameResult,
+  RestoredBackup,
   RestoreResult,
   SaveResult,
   SearchHit,
@@ -127,6 +129,10 @@ export const api = {
   notesByTag: (tag: string, spaceId: string | null = null) =>
     invoke<SearchHit[]>('notes_by_tag', { tag, spaceId }),
   listTags: (spaceId: string | null = null) => invoke<TagInfo[]>('list_tags', { spaceId }),
+
+  createBackup: (path: string) => invoke<BackupInfo>('create_backup', { path }),
+  restoreBackup: (archivePath: string, targetDir: string) =>
+    invoke<RestoredBackup>('restore_backup', { archivePath, targetDir }),
 
   /** Открывает внешнюю ссылку в системном браузере. */
   openUrl: (url: string) => openExternalUrl(url),

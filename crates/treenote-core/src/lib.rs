@@ -8,6 +8,7 @@
 //! прохождения этапов дорожной карты (см. `docs/ROADMAP.md`).
 
 pub mod backend;
+pub mod backup;
 pub mod config;
 pub mod error;
 pub mod filenames;

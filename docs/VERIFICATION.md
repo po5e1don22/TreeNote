@@ -100,7 +100,7 @@ WebKit2GTK 4.1.
 | `npm run typecheck` | без ошибок |
 | `npm test` | 50 тестов в 8 файлах |
 | `npm run build` | production-сборка Vite успешна |
-| `cargo fmt --all -- --check`, `cargo clippy -D warnings`, `cargo test --workspace` | без замечаний; 38 тестов Rust |
+| `cargo fmt --all -- --check`, `cargo clippy -D warnings`, `cargo test --workspace` | без замечаний; 40 тестов Rust (23 unit + 17 integration) |
 | `npm run desktop:build -- --no-bundle` | релизный бинарник собран |
 
 Что покрывают новые тесты:

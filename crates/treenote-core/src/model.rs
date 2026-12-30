@@ -482,3 +482,42 @@ pub struct TagInfo {
     pub tag: String,
     pub count: usize,
 }
+
+/// Манифест резервной копии хранилища (файл `treenote-backup.json` в zip-архиве).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupManifest {
+    pub format: String,
+    pub version: u32,
+    pub created_at: i64,
+    pub vault_name: String,
+    pub app_version: String,
+    pub spaces: Vec<String>,
+    pub note_count: usize,
+    pub file_count: usize,
+}
+
+/// Результат создания резервной копии.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupInfo {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub created_at: i64,
+    pub vault_name: String,
+    pub spaces: Vec<String>,
+    pub note_count: usize,
+    pub file_count: usize,
+}
+
+/// Результат восстановления хранилища из резервной копии.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoredBackup {
+    pub path: String,
+    pub name: String,
+    pub spaces: Vec<String>,
+    pub note_count: usize,
+    pub file_count: usize,
+}

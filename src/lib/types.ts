@@ -254,3 +254,22 @@ export interface TagInfo {
   tag: string;
   count: number;
 }
+
+export interface BackupInfo {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  createdAt: number;
+  vaultName: string;
+  spaces: string[];
+  noteCount: number;
+  fileCount: number;
+}
+
+export interface RestoredBackup {
+  path: string;
+  name: string;
+  spaces: string[];
+  noteCount: number;
+  fileCount: number;
+}

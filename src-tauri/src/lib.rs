@@ -654,6 +654,28 @@ async fn list_tags(
     .await
 }
 
+#[tauri::command]
+async fn create_backup(state: State<'_, AppState>, path: String) -> Result<BackupInfo, String> {
+    with_backend(state, move |backend| {
+        backend.vault()?.create_backup(std::path::Path::new(&path))
+    })
+    .await
+}
+
+#[tauri::command]
+async fn restore_backup(
+    archive_path: String,
+    target_dir: String,
+) -> Result<RestoredBackup, String> {
+    run_blocking(move || {
+        treenote_core::backup::restore_backup(
+            std::path::Path::new(&archive_path),
+            std::path::Path::new(&target_dir),
+        )
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -718,6 +740,8 @@ pub fn run() {
             set_space_icon,
             get_app_settings,
             set_app_settings,
+            create_backup,
+            restore_backup,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

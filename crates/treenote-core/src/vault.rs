@@ -1704,6 +1704,13 @@ impl Vault {
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
     }
 
+    // ───────────────────────── Резервные копии ─────────────────────────
+
+    /// Создаёт резервную копию всего хранилища в zip-архив.
+    pub fn create_backup(&self, destination: &Path) -> Result<BackupInfo> {
+        crate::backup::create_backup(&self.root, &self.info().name, destination)
+    }
+
     // ───────────────────────── Поиск и теги ─────────────────────────
 
     /// Поиск по заголовкам (нечётко) и содержимому (полнотекстово, со стеммингом).
