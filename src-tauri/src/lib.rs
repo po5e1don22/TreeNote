@@ -726,9 +726,9 @@ fn open_in_file_manager_blocking(path: &Path, create_dir: bool) -> Result<(), St
             path.parent().unwrap_or(path).to_path_buf()
         };
         let candidates = [
+            "thunar",
             "dolphin",
             "nautilus",
-            "thunar",
             "nemo",
             "caja",
             "pcmanfm",
