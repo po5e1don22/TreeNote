@@ -13,6 +13,7 @@ interface BranchViewProps {
   rootPath: string;
   revision: number;
   refreshToken: number;
+  autosaveDelayMs: number;
   onOpenNote: (spaceId: string, path: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
@@ -25,6 +26,7 @@ export function BranchView({
   rootPath,
   revision,
   refreshToken,
+  autosaveDelayMs,
   onOpenNote,
   onToast,
   onChanged,
@@ -107,6 +109,7 @@ export function BranchView({
               spaceId={spaceId}
               path={note.path}
               refreshToken={refreshToken}
+              autosaveDelayMs={autosaveDelayMs}
               linkIndex={notes.map((item) => ({ path: item.path, title: item.title }))}
               onOpenNote={(targetPath) => onOpenNote(spaceId, targetPath)}
               onToast={onToast}
@@ -124,6 +127,7 @@ interface BranchNoteEditorProps {
   spaceId: string;
   path: string;
   refreshToken: number;
+  autosaveDelayMs: number;
   linkIndex: Array<{ path: string; title: string }>;
   onOpenNote: (path: string) => void;
   onToast: (message: string) => void;
@@ -136,6 +140,7 @@ function BranchNoteEditor({
   spaceId,
   path,
   refreshToken,
+  autosaveDelayMs,
   linkIndex,
   onOpenNote,
   onToast,
@@ -212,7 +217,7 @@ function BranchNoteEditor({
       if (dirtyRef.current) {
         timerRef.current = window.setTimeout(() => {
           void save();
-        }, 700);
+        }, autosaveDelayMs);
       }
     }
   };
@@ -295,7 +300,7 @@ function BranchNoteEditor({
           }
           timerRef.current = window.setTimeout(() => {
             void save();
-          }, 700);
+          }, autosaveDelayMs);
         }}
       />
       <p className="px-8 text-right font-mono text-[10px] text-muted">

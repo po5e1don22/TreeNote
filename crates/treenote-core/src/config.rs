@@ -3,6 +3,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
+use crate::model::AppSettings;
 use crate::util::{read_text_lossy, write_atomic};
 
 const MAX_RECENT_VAULTS: usize = 10;
@@ -25,6 +26,8 @@ pub struct AppConfig {
     pub last_vault_path: Option<String>,
     #[serde(default)]
     pub recent_vaults: Vec<RecentVault>,
+    #[serde(default)]
+    pub settings: AppSettings,
 }
 
 impl AppConfig {

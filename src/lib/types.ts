@@ -30,15 +30,34 @@ export interface AppearanceSettings {
   palette: string;
   editorFontSize: number;
   coloredFormatting: boolean;
-  codeBlockStyle: string;
   headingFont: string;
   centeredContent: boolean;
   sidebarCollapsed: boolean;
   propertiesCollapsed: boolean;
 }
 
+export interface EditorSettings {
+  autosaveDelayMs: number;
+  defaultMode: 'edit' | 'read';
+}
+
+export interface FilesSettings {
+  attachmentMode: 'ask' | 'copy' | 'link';
+  deduplicateAttachments: boolean;
+}
+
 export interface VaultSettings {
   appearance: AppearanceSettings;
+  editor: EditorSettings;
+  files: FilesSettings;
+}
+
+export interface AppSettings {
+  openLastVault: boolean;
+  useGlobalAppearance: boolean;
+  globalPalette: string;
+  globalHeadingFont: string;
+  globalEditorFontSize: number;
 }
 
 export const DEFAULT_SETTINGS: VaultSettings = {
@@ -46,13 +65,60 @@ export const DEFAULT_SETTINGS: VaultSettings = {
     palette: 'primary',
     editorFontSize: 15,
     coloredFormatting: true,
-    codeBlockStyle: 'obsidian',
     headingFont: 'sans',
     centeredContent: true,
     sidebarCollapsed: false,
     propertiesCollapsed: false,
   },
+  editor: {
+    autosaveDelayMs: 700,
+    defaultMode: 'edit',
+  },
+  files: {
+    attachmentMode: 'ask',
+    deduplicateAttachments: true,
+  },
 };
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  openLastVault: true,
+  useGlobalAppearance: false,
+  globalPalette: 'primary',
+  globalHeadingFont: 'sans',
+  globalEditorFontSize: 15,
+};
+
+export const THEME_PRESETS: Array<{
+  id: string;
+  name: string;
+  description: string;
+  swatches: [string, string, string];
+}> = [
+  {
+    id: 'primary',
+    name: 'Янтарная',
+    description: 'Тёплая Primary — как в Obsidian',
+    swatches: ['#28231e', '#302a24', '#d9a65a'],
+  },
+  {
+    id: 'midnight',
+    name: 'Полночная',
+    description: 'Глубокий синий, спокойный контраст',
+    swatches: ['#0e1014', '#151922', '#d9a65a'],
+  },
+  {
+    id: 'forest',
+    name: 'Лесная',
+    description: 'Тёмно-зелёная с мягким мятным акцентом',
+    swatches: ['#16201b', '#1c2922', '#8fbf7a'],
+  },
+  {
+    id: 'plum',
+    name: 'Сливовая',
+    description: 'Тёмно-сливовая с розово-лиловым акцентом',
+    swatches: ['#211a24', '#2a2130', '#d59ac8'],
+  },
+];
 
 export interface NoteSummary {
   path: string;

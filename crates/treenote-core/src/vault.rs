@@ -1144,21 +1144,25 @@ impl Vault {
     /// Сохраняет настройки, приводя значения к допустимым диапазонам.
     pub fn set_settings(&mut self, mut settings: VaultSettings) -> Result<VaultSettings> {
         let appearance = &mut settings.appearance;
-        appearance.palette = match appearance.palette.as_str() {
-            "primary" | "midnight" => appearance.palette.clone(),
-            _ => "primary".to_string(),
-        };
+        if !PALETTES.contains(&appearance.palette.as_str()) {
+            appearance.palette = "primary".to_string();
+        }
         if !appearance.editor_font_size.is_finite() {
             appearance.editor_font_size = 15.0;
         }
         appearance.editor_font_size = appearance.editor_font_size.clamp(13.0, 28.0);
-        appearance.code_block_style = match appearance.code_block_style.as_str() {
-            "obsidian" | "treenote" => appearance.code_block_style.clone(),
-            _ => "obsidian".to_string(),
-        };
         appearance.heading_font = match appearance.heading_font.as_str() {
             "sans" | "serif" => appearance.heading_font.clone(),
             _ => "sans".to_string(),
+        };
+        settings.editor.autosave_delay_ms = settings.editor.autosave_delay_ms.clamp(200, 5000);
+        settings.editor.default_mode = match settings.editor.default_mode.as_str() {
+            "edit" | "read" => settings.editor.default_mode.clone(),
+            _ => "edit".to_string(),
+        };
+        settings.files.attachment_mode = match settings.files.attachment_mode.as_str() {
+            "ask" | "copy" | "link" => settings.files.attachment_mode.clone(),
+            _ => "ask".to_string(),
         };
         write_atomic(
             &self.meta_dir.join("settings.json"),
@@ -1982,6 +1986,7 @@ impl Vault {
         let attachments_dir = space_dir.join("attachments");
         fs::create_dir_all(&attachments_dir).map_err(|e| CoreError::io(&attachments_dir, e))?;
         let hash = hash_bytes(bytes);
+        let deduplicate = self.settings.files.deduplicate_attachments;
         let mut existing_names: HashSet<String> = HashSet::new();
         if let Ok(entries) = fs::read_dir(&attachments_dir) {
             for entry in entries.flatten() {
@@ -1990,14 +1995,16 @@ impl Vault {
                     continue;
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if let Ok(existing) = fs::read(&path) {
-                    if existing.len() == bytes.len() && hash_bytes(&existing) == hash {
-                        return Ok(Self::copied_attachment(
-                            &space_dir,
-                            &name,
-                            true,
-                            bytes.len() as u64,
-                        ));
+                if deduplicate {
+                    if let Ok(existing) = fs::read(&path) {
+                        if existing.len() == bytes.len() && hash_bytes(&existing) == hash {
+                            return Ok(Self::copied_attachment(
+                                &space_dir,
+                                &name,
+                                true,
+                                bytes.len() as u64,
+                            ));
+                        }
                     }
                 }
                 existing_names.insert(name.to_lowercase());

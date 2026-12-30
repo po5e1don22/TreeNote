@@ -878,30 +878,40 @@ fn settings_and_space_icons_are_validated_and_persisted() {
     assert_eq!(defaults.appearance.palette, "primary");
     assert_eq!(defaults.appearance.editor_font_size, 15.0);
     assert!(defaults.appearance.colored_formatting);
-    assert_eq!(defaults.appearance.code_block_style, "obsidian");
     assert_eq!(defaults.appearance.heading_font, "sans");
 
     // Некорректные значения приводятся к допустимым.
     let mut settings = defaults.clone();
     settings.appearance.palette = "neon".into();
     settings.appearance.editor_font_size = 999.0;
-    settings.appearance.code_block_style = "unknown".into();
     settings.appearance.heading_font = "comic".into();
     settings.appearance.colored_formatting = false;
     settings.appearance.sidebar_collapsed = true;
     let saved = vault.set_settings(settings).unwrap();
     assert_eq!(saved.appearance.palette, "primary");
     assert_eq!(saved.appearance.editor_font_size, 28.0);
-    assert_eq!(saved.appearance.code_block_style, "obsidian");
     assert_eq!(saved.appearance.heading_font, "sans");
     assert!(!saved.appearance.colored_formatting);
     assert!(saved.appearance.sidebar_collapsed);
+    assert_eq!(defaults.editor.autosave_delay_ms, 700);
+    assert_eq!(defaults.editor.default_mode, "edit");
+    assert_eq!(defaults.files.attachment_mode, "ask");
+    assert!(defaults.files.deduplicate_attachments);
+    let mut edited = saved.clone();
+    edited.editor.autosave_delay_ms = 10_000;
+    edited.editor.default_mode = "weird".into();
+    edited.files.attachment_mode = "teleport".into();
+    let normalized = vault.set_settings(edited).unwrap();
+    assert_eq!(normalized.editor.autosave_delay_ms, 5000);
+    assert_eq!(normalized.editor.default_mode, "edit");
+    assert_eq!(normalized.files.attachment_mode, "ask");
 
     let mut midnight = saved.clone();
     midnight.appearance.palette = "midnight".into();
     midnight.appearance.editor_font_size = 22.0;
-    midnight.appearance.code_block_style = "treenote".into();
     midnight.appearance.heading_font = "serif".into();
+    midnight.appearance.palette = "forest".into();
+    midnight.files.attachment_mode = "copy".into();
     vault.set_settings(midnight.clone()).unwrap();
 
     // Всё сохраняется после повторного открытия.

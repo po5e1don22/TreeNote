@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
+  AppSettings,
   AttachmentInfo,
   CardPosition,
   DeleteResult,
@@ -44,6 +45,8 @@ export const api = {
 
   getSettings: () => invoke<VaultSettings>('get_settings'),
   setSettings: (settings: VaultSettings) => invoke<VaultSettings>('set_settings', { settings }),
+  getAppSettings: () => invoke<AppSettings>('get_app_settings'),
+  setAppSettings: (settings: AppSettings) => invoke<AppSettings>('set_app_settings', { settings }),
 
   listNotes: (spaceId: string) => invoke<NoteSummary[]>('list_notes', { spaceId }),
   createNote: (spaceId: string, title: string, parent: string | null = null) =>

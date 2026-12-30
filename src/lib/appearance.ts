@@ -9,7 +9,6 @@ export function applyAppearance(settings: VaultSettings): void {
   const appearance = settings.appearance;
   root.dataset.palette = appearance.palette;
   root.dataset.coloredFormatting = appearance.coloredFormatting ? 'true' : 'false';
-  root.dataset.codeStyle = appearance.codeBlockStyle;
   root.dataset.centeredContent = appearance.centeredContent ? 'true' : 'false';
   root.style.setProperty('--editor-font-size', `${appearance.editorFontSize}px`);
   root.style.setProperty(
