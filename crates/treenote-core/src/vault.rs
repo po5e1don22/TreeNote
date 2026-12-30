@@ -169,7 +169,7 @@ impl Vault {
             let entry = entry.map_err(|e| CoreError::io(&self.root, e))?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || !path.is_dir() {
+            if name.starts_with('.') || name.eq_ignore_ascii_case("backups") || !path.is_dir() {
                 continue;
             }
             folders.push(name);
@@ -373,6 +373,11 @@ impl Vault {
 
     pub fn create_space(&mut self, raw_name: &str) -> Result<SpaceInfo> {
         let desired = sanitize_title(raw_name);
+        if desired.eq_ignore_ascii_case("backups") {
+            return Err(CoreError::InvalidInput(
+                "имя «backups» зарезервировано для папки резервных копий".into(),
+            ));
+        }
         let name = unique_folder_name(&self.root, &desired)?;
         let dir = self.root.join(&name);
         fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
@@ -413,6 +418,11 @@ impl Vault {
         let idx = self.space_index(space_id)?;
         let old_name = self.spaces[idx].name.clone();
         let desired = sanitize_title(raw_name);
+        if desired.eq_ignore_ascii_case("backups") && desired != old_name {
+            return Err(CoreError::InvalidInput(
+                "имя «backups» зарезервировано для папки резервных копий".into(),
+            ));
+        }
         let new_name = if desired == old_name {
             old_name.clone()
         } else {

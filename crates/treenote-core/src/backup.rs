@@ -84,7 +84,7 @@ pub fn create_backup(root: &Path, vault_name: &str, destination: &Path) -> Resul
         let entry = entry.map_err(|e| CoreError::io(&root, e))?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') || name.eq_ignore_ascii_case("backups") {
             continue;
         }
         let metadata = fs::symlink_metadata(&path).map_err(|e| CoreError::io(&path, e))?;
@@ -230,9 +230,9 @@ fn validate_entry_path(path: &Path, raw_name: &str) -> Result<()> {
                 "недопустимый служебный путь в архиве: {raw_name}"
             )));
         }
-    } else if first.starts_with('.') {
+    } else if first.starts_with('.') || first.eq_ignore_ascii_case("backups") {
         return Err(CoreError::InvalidInput(format!(
-            "недопустимый скрытый путь в архиве: {raw_name}"
+            "недопустимый путь в архиве: {raw_name}"
         )));
     }
     Ok(())
@@ -345,15 +345,10 @@ pub fn restore_backup(archive_path: &Path, target_parent: &Path) -> Result<Resto
     })
 }
 
-/// Папка резервных копий по умолчанию: рядом с хранилищем.
+/// Папка резервных копий по умолчанию: `backups/` внутри хранилища.
 pub fn default_backup_directory(root: &Path) -> PathBuf {
     let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let parent = canonical.parent().unwrap_or(&canonical);
-    let name = canonical
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("TreeNote");
-    parent.join("TreeNote Backups").join(name)
+    canonical.join("backups")
 }
 
 /// Создаёт копию в папке копий с именем по текущей дате и времени.

@@ -827,7 +827,7 @@ function BackupSection({
       <div className="space-y-3">
         <SettingRow
           title="Папка для сохранения копий"
-          description="Новые резервные копии сохраняются сюда; по умолчанию — рядом с хранилищем."
+          description="Новые копии сохраняются в папку backups внутри хранилища; её можно изменить."
         >
           <div className="flex max-w-[360px] flex-col items-end gap-1.5">
             <code

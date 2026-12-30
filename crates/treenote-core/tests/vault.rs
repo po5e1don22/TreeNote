@@ -1120,7 +1120,10 @@ fn backup_export_and_restore_round_trip_keeps_notes_attachments_and_settings() {
 
     // Папка копий по умолчанию и пользовательская папка со списком/удалением.
     let default_dir = vault.backup_directory();
-    assert!(default_dir.to_string_lossy().contains("TreeNote Backups"));
+    assert_eq!(
+        default_dir,
+        dir.path().canonicalize().unwrap().join("backups")
+    );
     let custom_parent = tempfile::tempdir().unwrap();
     let custom_dir = custom_parent.path().join("My backups");
     let mut with_dir = vault.settings();
@@ -1156,4 +1159,17 @@ fn backup_export_and_restore_round_trip_keeps_notes_attachments_and_settings() {
     cleared.backup.directory = Some("   ".into());
     vault.set_settings(cleared).unwrap();
     assert_eq!(vault.settings().backup.directory, None);
+
+    // Копия по умолчанию лежит в <хранилище>/backups и эта папка не считается пространством.
+    let default_copy = vault.create_backup_default().unwrap();
+    assert!(std::path::Path::new(&default_copy.path)
+        .starts_with(dir.path().canonicalize().unwrap().join("backups")));
+    drop(vault);
+    let reopened_after_backup = open_vault(dir.path());
+    let space_names: Vec<String> = reopened_after_backup
+        .list_spaces()
+        .into_iter()
+        .map(|space| space.name)
+        .collect();
+    assert_eq!(space_names, vec!["Работа".to_string()]);
 }
