@@ -947,7 +947,7 @@ function BackupSection({
                         onClick={() => void rollbackEntry(entry.path)}
                         className="rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
                       >
-                        {state === 'busy' ? '…' : 'Откатиться'}
+                        {state === 'busy' ? '…' : 'Восстановить'}
                       </button>
                       <button
                         type="button"
@@ -962,11 +962,11 @@ function BackupSection({
                       <button
                         type="button"
                         onClick={() => setConfirmRestore(entry.path)}
-                        title="Откатиться на эту копию: рядом с текущим будет создано восстановленное хранилище и открыто"
+                        title="Восстановить из этой копии: рядом с текущим будет создано восстановленное хранилище и открыто"
                         className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/60 hover:text-accent"
                       >
                         <RotateCcw size={12} aria-hidden />
-                        Откатиться
+                        Восстановить
                       </button>
                       <button
                         type="button"
