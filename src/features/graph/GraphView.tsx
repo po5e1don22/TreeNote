@@ -2088,10 +2088,13 @@ export function GraphView({
       style.borderColor = color.hex;
       style.backgroundColor = withAlpha(color.hex, 0.08);
     }
+    // Контур выделения и тени фиксированного экранного размера, чтобы на мелком
+    // зуме активная карточка не теряла рамку.
+    const screenUnit = BASE / zoom;
     if (isSelected) {
-      style.boxShadow = `0 0 0 ${2 * BASE}px var(--accent), 0 ${10 * BASE}px ${24 * BASE}px rgb(0 0 0 / 0.28)`;
+      style.boxShadow = `0 0 0 ${2 * screenUnit}px var(--accent), 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.28)`;
     } else if (color) {
-      style.boxShadow = `inset ${3 * BASE}px 0 0 ${color.hex}, 0 ${10 * BASE}px ${24 * BASE}px rgb(0 0 0 / 0.2)`;
+      style.boxShadow = `inset ${3 * screenUnit}px 0 0 ${color.hex}, 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.2)`;
     }
     return (
       <div

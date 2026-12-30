@@ -283,12 +283,9 @@ export function layoutGraph(
     measure(root);
   }
 
-  const columnWidths: number[] = [];
   const depthOf = new Map<string, number>();
   const assignDepth = (note: NoteSummary, depth: number) => {
     depthOf.set(note.path, depth);
-    const size = sizes.get(note.path) ?? { width: COMPACT_WIDTH, height: 100 };
-    columnWidths[depth] = Math.max(columnWidths[depth] ?? 0, size.width);
     for (const child of placedChildren.get(note.path) ?? []) {
       assignDepth(child, depth + 1);
     }
@@ -296,47 +293,35 @@ export function layoutGraph(
   for (const root of placedRoots) {
     assignDepth(root, 0);
   }
-  const depthMaxChildren: number[] = [];
-  for (const note of visible) {
-    const depth = depthOf.get(note.path) ?? 0;
-    const count = placedChildren.get(note.path)?.length ?? 0;
-    depthMaxChildren[depth] = Math.max(depthMaxChildren[depth] ?? 0, count);
-  }
-  const columnX: number[] = [];
-  for (let depth = 0; depth < columnWidths.length; depth += 1) {
-    columnX[depth] =
-      depth === 0
-        ? 0
-        : columnX[depth - 1]! +
-          columnWidths[depth - 1]! +
-          columnGapForChildren(depthMaxChildren[depth - 1] ?? 0);
-  }
 
   // 1. Базовая tidy-tree раскладка без учёта ручных позиций.
+  // Горизонтальная позиция потомков зависит только от ширины их родителя
+  // и числа детей, а не от самой широкой карточки во всей колонке: растягивание
+  // одной карточки не сдвигает чужие ветки.
   const basePositions = new Map<string, { x: number; y: number }>();
   const order: string[] = [];
   let cursorY = 0;
-  const place = (note: NoteSummary, bandTop: number) => {
+  const place = (note: NoteSummary, bandTop: number, x: number) => {
     if (basePositions.has(note.path)) {
       return;
     }
-    const depth = depthOf.get(note.path) ?? 0;
     const size = sizes.get(note.path) ?? { width: COMPACT_WIDTH, height: 100 };
     const subtree = subtreeHeights.get(note.path) ?? size.height;
     const autoY = bandTop + (subtree - size.height) / 2;
-    basePositions.set(note.path, { x: columnX[depth] ?? 0, y: autoY });
+    basePositions.set(note.path, { x, y: autoY });
     order.push(note.path);
 
     const kids = placedChildren.get(note.path) ?? [];
     if (kids.length === 0) {
       return;
     }
+    const childX = x + size.width + columnGapForChildren(kids.length);
     const childrenTotal =
       kids.reduce((sum, kid) => sum + (subtreeHeights.get(kid.path) ?? 0), 0) +
       GAP_Y * (kids.length - 1);
     let childTop = bandTop + (subtree - childrenTotal) / 2;
     for (const kid of kids) {
-      place(kid, childTop);
+      place(kid, childTop, childX);
       childTop += (subtreeHeights.get(kid.path) ?? 0) + GAP_Y;
     }
   };
@@ -345,7 +330,7 @@ export function layoutGraph(
       continue;
     }
     const subtree = subtreeHeights.get(root.path) ?? 100;
-    place(root, cursorY);
+    place(root, cursorY, 0);
     cursorY += subtree + ROOT_GAP;
   }
 

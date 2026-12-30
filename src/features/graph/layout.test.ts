@@ -346,6 +346,24 @@ describe('layoutGraph', () => {
     expect(Math.abs(linked.y - referencing.y)).toBeLessThan(200);
   });
 
+  it('does not shift unrelated branches when one card is widened', () => {
+    const baseNotes = [
+      note('Root.md'),
+      note('Wide.md', { parent: 'Root.md', order: 0 }),
+      note('Sibling.md', { parent: 'Root.md', order: 1 }),
+      note('Sibling child.md', { parent: 'Sibling.md', order: 0 }),
+      note('Linked.md', { parent: 'Sibling.md', order: 1 }),
+    ];
+    const before = layoutGraph(baseNotes);
+    const widened = baseNotes.map((item) =>
+      item.path === 'Wide.md' ? { ...item, expanded: true, width: 520, height: 120 } : item,
+    );
+    const after = layoutGraph(widened);
+    expect(after.cards.get('Sibling.md')!.x).toBe(before.cards.get('Sibling.md')!.x);
+    expect(after.cards.get('Sibling child.md')!.x).toBe(before.cards.get('Sibling child.md')!.x);
+    expect(after.cards.get('Wide.md')!.width).toBe(520);
+  });
+
   it('returns an empty layout for no notes', () => {
     const layout = layoutGraph([]);
     expect(layout.cards.size).toBe(0);
