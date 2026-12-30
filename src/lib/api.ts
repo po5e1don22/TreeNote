@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
   AppSettings,
@@ -73,6 +72,15 @@ export const api = {
     invoke<void>('set_note_size', { spaceId, path, width, height }),
   setNotePositions: (spaceId: string, positions: CardPosition[]) =>
     invoke<void>('set_note_positions', { spaceId, positions }),
+  unpinNote: (spaceId: string, path: string) => invoke<void>('unpin_note', { spaceId, path }),
+  setNotePinned: (
+    spaceId: string,
+    path: string,
+    pinned: boolean,
+    x: number | null = null,
+    y: number | null = null,
+  ) => invoke<void>('set_note_pinned', { spaceId, path, pinned, x, y }),
+  resetUnpinnedLayout: (spaceId: string) => invoke<void>('reset_unpinned_layout', { spaceId }),
   resetLayout: (spaceId: string) => invoke<void>('reset_layout', { spaceId }),
   toggleFavorite: (spaceId: string, path: string) =>
     invoke<boolean>('toggle_favorite', { spaceId, path }),
@@ -140,6 +148,6 @@ export const api = {
   openInFileManager: (path: string, create = false) =>
     invoke<void>('open_in_file_manager', { path, create }),
 
-  /** Открывает внешнюю ссылку в системном браузере. */
-  openUrl: (url: string) => openExternalUrl(url),
+  /** Открывает внешнюю ссылку в браузере пользователя (с его профилем). */
+  openUrl: (url: string) => invoke<void>('open_external_url', { url }),
 };

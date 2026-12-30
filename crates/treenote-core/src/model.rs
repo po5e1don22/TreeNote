@@ -34,6 +34,9 @@ pub struct NoteMeta {
     pub x: Option<f64>,
     #[serde(default)]
     pub y: Option<f64>,
+    /// Карточка явно закреплена пользователем (позиция x/y сохраняется при авто-раскладке).
+    #[serde(default)]
+    pub pinned: bool,
     /// Группа, в которую входит карточка.
     #[serde(default)]
     pub group_id: Option<String>,
@@ -323,9 +326,12 @@ pub struct NoteSummary {
     pub height: Option<f64>,
     pub x: Option<f64>,
     pub y: Option<f64>,
+    pub pinned: bool,
     pub group_id: Option<String>,
     pub favorite: bool,
     pub excerpt: String,
+    /// Исходный Markdown-фрагмент заметки для компактного форматированного превью карточки.
+    pub markdown_preview: String,
     /// Текст заметки без разметки (начало) — для развёрнутой карточки на графе.
     pub preview: String,
     pub modified_at: i64,

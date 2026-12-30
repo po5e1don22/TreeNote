@@ -5,13 +5,24 @@ import { copyToClipboard } from '../../lib/clipboard';
 import { hydrateAttachmentImages, isImageAttachment } from '../../lib/attachments';
 import { renderInlineMarkdown, renderMarkdown, renderMathHtml } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
-import { StateField, type EditorState, type Range } from '@codemirror/state';
+import { findTaskMarkerAtLine } from '../../lib/tasks';
+import { isWikilinkResolved } from '../../lib/wikilinks';
+import { Facet, StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 
 const HIDDEN = Decoration.replace({});
 const mark = (cls: string, attributes?: Record<string, string>) =>
   Decoration.mark(attributes ? { class: cls, attributes } : { class: cls });
 const lineDeco = (cls: string) => Decoration.line({ class: cls });
+
+/** Заголовки заметок для подсветки несуществующих вики-ссылок в Live Preview. */
+export const livePreviewLinkTitles = Facet.define<readonly string[], readonly string[]>({
+  combine: (values) => values[values.length - 1] ?? [],
+});
+
+function titlesKeyOf(titles: readonly string[]): string {
+  return titles.join('\n');
+}
 
 /** Кликабельный чекбокс задачи в Live Preview. */
 class CheckboxWidget extends WidgetType {
@@ -50,26 +61,118 @@ class CalloutWidget extends WidgetType {
   constructor(
     readonly source: string,
     readonly pos: number,
+    readonly linkTitles: readonly string[] = [],
+    readonly titlesKey: string = '',
   ) {
     super();
   }
 
   eq(other: CalloutWidget): boolean {
-    return other.source === this.source && other.pos === this.pos;
+    return (
+      other.source === this.source && other.pos === this.pos && other.titlesKey === this.titlesKey
+    );
   }
 
   toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div');
     wrapper.className = 'cm-live-widget cm-callout-widget';
-    wrapper.innerHTML = `<div class="md-rendered cm-callout-preview">${renderMarkdown(this.source)}</div>`;
+    wrapper.innerHTML = `<div class="md-rendered cm-callout-preview">${renderMarkdown(this.source, { linkTitles: this.linkTitles })}</div>`;
     hydrateAttachmentImages(wrapper);
+    const emit = (name: string, detail: string) => {
+      wrapper.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
+    };
     wrapper.addEventListener('mousedown', (event) => {
       const target = event.target as HTMLElement | null;
-      // Клик по сворачиваемой стрелке/details переключает блок, остальной клик — редактирование.
-      if (target?.closest('summary') || target?.closest('a')) {
+      // Интерактивные элементы не должны уводить курсор в начало callout.
+      if (target?.closest('input, button, a, .wikilink, .tag, summary, [data-code-copy]')) {
+        event.stopPropagation();
+      }
+    });
+    wrapper.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest('summary')) {
         return;
       }
-      event.preventDefault();
+      const checkbox = target.closest<HTMLInputElement>('.task-checkbox');
+      if (checkbox) {
+        event.preventDefault();
+        event.stopPropagation();
+        const line = Number(checkbox.dataset.taskLine ?? 0);
+        const marker = findTaskMarkerAtLine(this.source, line);
+        if (marker) {
+          const insert = marker.checked ? '[ ]' : '[x]';
+          view.dispatch({
+            changes: {
+              from: this.pos + marker.from,
+              to: this.pos + marker.to,
+              insert,
+            },
+          });
+        }
+        return;
+      }
+      const copyButton = target.closest<HTMLElement>('[data-code-copy]');
+      if (copyButton) {
+        event.preventDefault();
+        event.stopPropagation();
+        const code =
+          copyButton.closest('.code-block')?.querySelector('pre code')?.textContent ?? '';
+        void copyToClipboard(code).then((ok) => {
+          if (!ok) {
+            return;
+          }
+          const original = copyButton.textContent ?? '';
+          copyButton.textContent = 'Скопировано';
+          window.setTimeout(() => {
+            copyButton.textContent = original;
+          }, 1500);
+        });
+        return;
+      }
+      const wikilink = target.closest<HTMLElement>('.wikilink');
+      if (wikilink) {
+        event.preventDefault();
+        event.stopPropagation();
+        const name = wikilink.dataset.target ?? '';
+        if (name) {
+          emit('tn:open-wikilink', name);
+        }
+        return;
+      }
+      const tagEl = target.closest<HTMLElement>('.tag');
+      if (tagEl) {
+        event.preventDefault();
+        event.stopPropagation();
+        const raw = (tagEl.textContent ?? '').replace(/^#/, '').trim();
+        if (raw) {
+          emit('tn:open-tag', raw);
+        }
+        return;
+      }
+      const anchor = target.closest<HTMLAnchorElement>('a');
+      if (anchor) {
+        event.preventDefault();
+        event.stopPropagation();
+        const href = anchor.getAttribute('href') ?? '';
+        if (href.startsWith('#')) {
+          const id = decodeURIComponent(href.slice(1));
+          wrapper.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'center',
+          });
+        } else if (/^(https?:|mailto:)/i.test(href)) {
+          emit('tn:open-url', href);
+        }
+        return;
+      }
+      // Выделение текста внутри callout не должно превращаться в переход курсора.
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+        const anchorNode = selection.anchorNode;
+        if (anchorNode && wrapper.contains(anchorNode)) {
+          return;
+        }
+      }
       view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
@@ -119,7 +222,21 @@ class CodeBlockWidget extends WidgetType {
         });
         return;
       }
-      event.preventDefault();
+      // Текст кода можно выделять и копировать штатными средствами;
+      // переход в редактирование — по клику без выделения.
+    });
+    wrapper.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-code-copy]')) {
+        return;
+      }
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+        const anchorNode = selection.anchorNode;
+        if (anchorNode && wrapper.contains(anchorNode)) {
+          return;
+        }
+      }
       view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
@@ -654,6 +771,8 @@ export function inlineCodeRanges(text: string): Array<[number, number]> {
 function buildDecorations(state: EditorState): DecorationSet {
   const doc = state.doc;
   const items: Range<Decoration>[] = [];
+  const linkTitles = state.facet(livePreviewLinkTitles);
+  const titlesKey = titlesKeyOf(linkTitles);
 
   const cursorLines = new Set<number>();
   // Разметка показывается на строке с курсором.
@@ -879,7 +998,12 @@ function buildDecorations(state: EditorState): DecorationSet {
               items.push(
                 Decoration.replace({
                   block: true,
-                  widget: new CalloutWidget(doc.sliceString(node.from, node.to), node.from),
+                  widget: new CalloutWidget(
+                    doc.sliceString(node.from, node.to),
+                    node.from,
+                    linkTitles,
+                    titlesKey,
+                  ),
                 }).range(node.from, node.to),
               );
             }
@@ -1098,9 +1222,15 @@ function buildDecorations(state: EditorState): DecorationSet {
         );
         continue;
       }
-      const cls = embedded ? 'cm-wikilink cm-wikilink-embed' : 'cm-wikilink';
+      const unresolved = target !== '' && !isWikilinkResolved(linkTitles, target);
+      const cls = `${embedded ? 'cm-wikilink cm-wikilink-embed' : 'cm-wikilink'}${
+        unresolved ? ' cm-wikilink-unresolved' : ''
+      }`;
       const attrs = target
-        ? { 'data-wikilink': target, title: 'Ctrl+клик — открыть заметку' }
+        ? {
+            'data-wikilink': target,
+            title: unresolved ? 'Ctrl+клик — создать заметку' : 'Ctrl+клик — открыть заметку',
+          }
         : undefined;
       const pipe = inner.indexOf('|');
       if (pipe >= 0) {

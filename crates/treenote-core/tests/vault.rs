@@ -574,7 +574,7 @@ fn layout_metadata_groups_favorites_and_links_work() {
         )
         .is_err());
 
-    // Свёрнутая развёрнутая карточка теряет ручные размеры.
+    // Свёрнутая карточка сохраняет пользовательские размеры для следующего разворачивания.
     vault.set_note_expanded(&space.id, &b.path, false).unwrap();
 
     let notes = vault.list_notes(&space.id).unwrap();
@@ -583,7 +583,7 @@ fn layout_metadata_groups_favorites_and_links_work() {
     assert_eq!(alpha.color, None);
     let beta = notes.iter().find(|n| n.path == b.path).unwrap();
     assert!(!beta.expanded);
-    assert_eq!((beta.width, beta.height), (None, None));
+    assert_eq!((beta.width, beta.height), (Some(420.0), Some(360.0)));
     assert_eq!((beta.x, beta.y), (Some(300.0), Some(-40.0)));
     let gamma = notes.iter().find(|n| n.path == c.path).unwrap();
     assert!(gamma.collapsed);
@@ -662,6 +662,67 @@ fn layout_metadata_groups_favorites_and_links_work() {
     assert!(links.iter().any(|l| l.target == a.path && !l.embedded));
     assert!(links.iter().any(|l| l.target == b.path && l.embedded));
     assert!(links.iter().all(|l| l.source == d.path));
+
+    // Явное закрепление сохраняет позицию, открепление сбрасывает только её.
+    vault
+        .set_note_pinned(&space.id, &b.path, true, Some(300.0), Some(200.0))
+        .unwrap();
+    assert!(
+        vault
+            .list_notes(&space.id)
+            .unwrap()
+            .iter()
+            .find(|n| n.path == b.path)
+            .unwrap()
+            .pinned
+    );
+    vault.reset_unpinned_layout(&space.id).unwrap();
+    let after_reset = vault.list_notes(&space.id).unwrap();
+    assert!(after_reset
+        .iter()
+        .find(|n| n.path == a.path)
+        .unwrap()
+        .x
+        .is_none());
+    assert_eq!(
+        after_reset.iter().find(|n| n.path == b.path).unwrap().x,
+        Some(300.0)
+    );
+    vault.unpin_note(&space.id, &b.path).unwrap();
+    vault
+        .set_note_positions(
+            &space.id,
+            vec![CardPosition {
+                path: b.path.clone(),
+                x: 40.0,
+                y: 50.0,
+            }],
+        )
+        .unwrap();
+    vault
+        .set_note_positions(
+            &space.id,
+            vec![CardPosition {
+                path: a.path.clone(),
+                x: 10.0,
+                y: 20.0,
+            }],
+        )
+        .unwrap();
+    vault.unpin_note(&space.id, &a.path).unwrap();
+    let after_unpin = vault.list_notes(&space.id).unwrap();
+    assert!(after_unpin
+        .iter()
+        .find(|n| n.path == a.path)
+        .unwrap()
+        .x
+        .is_none());
+    assert!(after_unpin
+        .iter()
+        .find(|n| n.path == b.path)
+        .unwrap()
+        .x
+        .is_some());
 
     // Авто-раскладка очищает ручные позиции, но не трогает размеры и группы.
     vault.reset_layout(&space.id).unwrap();

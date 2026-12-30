@@ -25,13 +25,13 @@ import { python } from '@codemirror/lang-python';
 import { sql } from '@codemirror/lang-sql';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as h } from '@lezer/highlight';
-import { EditorState, Prec } from '@codemirror/state';
+import { Compartment, EditorState, Prec } from '@codemirror/state';
 import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view';
 import { GFM } from '@lezer/markdown';
 
 import { applyFormatToText, matchFormatShortcut, type FormatAction } from './formatting';
 import { parseFrontmatter } from '../../lib/frontmatter';
-import { livePreview } from './livePreview';
+import { livePreview, livePreviewLinkTitles } from './livePreview';
 import { extractWikilinkQuery, filterWikilinkTitles } from './wikilinkCompletion';
 
 export interface LineAnchor {
@@ -208,6 +208,8 @@ export function MarkdownEditor({
   const onScrollerReadyRef = useRef(onScrollerReady);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
+  const titlesKeyRef = useRef<string>((linkTitles ?? []).join('\n'));
+  const linkTitlesCompartment = useRef(new Compartment());
 
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -231,8 +233,51 @@ export function MarkdownEditor({
   }, [onScrollerReady]);
 
   useEffect(() => {
-    titlesRef.current = linkTitles ?? [];
+    const next = linkTitles ?? [];
+    const nextKey = next.join('\n');
+    titlesRef.current = next;
+    if (nextKey === titlesKeyRef.current) {
+      return;
+    }
+    titlesKeyRef.current = nextKey;
+    viewRef.current?.dispatch({
+      effects: linkTitlesCompartment.current.reconfigure(livePreviewLinkTitles.of(next)),
+    });
   }, [linkTitles]);
+
+  // События от интерактивных виджетов Live Preview (ссылки, теги, вики-ссылки).
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) {
+      return undefined;
+    }
+    const onWikilink = (event: Event) => {
+      const target = (event as CustomEvent<string>).detail;
+      if (target) {
+        onOpenWikilinkRef.current?.(target);
+      }
+    };
+    const onUrl = (event: Event) => {
+      const url = (event as CustomEvent<string>).detail;
+      if (url) {
+        onOpenUrlRef.current?.(url);
+      }
+    };
+    const onTag = (event: Event) => {
+      const raw = (event as CustomEvent<string>).detail;
+      if (raw) {
+        onOpenTagRef.current?.(raw);
+      }
+    };
+    host.addEventListener('tn:open-wikilink', onWikilink);
+    host.addEventListener('tn:open-url', onUrl);
+    host.addEventListener('tn:open-tag', onTag);
+    return () => {
+      host.removeEventListener('tn:open-wikilink', onWikilink);
+      host.removeEventListener('tn:open-url', onUrl);
+      host.removeEventListener('tn:open-tag', onTag);
+    };
+  }, []);
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -254,6 +299,7 @@ export function MarkdownEditor({
         markdown({ base: markdownLanguage, extensions: GFM, codeLanguages: codeLanguage }),
         syntaxHighlighting(codeHighlightStyle),
         livePreview,
+        linkTitlesCompartment.current.of(livePreviewLinkTitles.of(titlesRef.current)),
         EditorView.decorations.from(livePreview),
         // Автозакрытие скобок и кавычек: «(» → «()», «[[» → «[[|]]», Backspace удаляет пустую пару.
         closeBrackets(),

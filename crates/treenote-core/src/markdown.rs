@@ -178,6 +178,31 @@ pub fn plain_text(content: &str) -> String {
     chunks.join(" ")
 }
 
+/// Короткий исходный Markdown-фрагмент заметки для превью на карточке графа.
+pub fn markdown_preview(content: &str) -> String {
+    let body = body_without_frontmatter(content).trim_start_matches(['\r', '\n']);
+    let mut out = String::new();
+    let mut chars = 0usize;
+    let mut in_fence = false;
+    for line in body.lines() {
+        let line_len = line.chars().count();
+        if !out.is_empty() && chars + line_len + 1 > 700 {
+            break;
+        }
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+        }
+        out.push_str(line);
+        out.push('\n');
+        chars += line_len + 1;
+    }
+    if in_fence {
+        out.push_str("```\n");
+    }
+    out.trim_end().to_string()
+}
+
 fn strip_inline(line: &str) -> String {
     let mut text = line.to_string();
     text = replace_markdown_links(&text);

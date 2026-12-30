@@ -30,8 +30,8 @@ describe('renderMarkdown', () => {
     expect(html).toContain('class="wikilink" data-target="Идеи">мысли</span>');
     expect(html).toContain('<span class="tag">#работа</span>');
     expect(html).toContain('class="task-item"');
-    expect(html).toContain('type="checkbox" disabled> задача');
-    expect(html).toContain('type="checkbox" disabled checked> сделано');
+    expect(html).toContain('type="checkbox" data-task-line="3"> задача');
+    expect(html).toContain('type="checkbox" data-task-line="4" checked> сделано');
     expect(html).toContain('class="callout callout-warning" data-callout="warning"');
     expect(html).toContain('callout-title-text">Внимание</span>');
     expect(html).toContain('callout-icon">!</span>');
@@ -68,6 +68,15 @@ describe('renderMarkdown', () => {
     expect(html).toContain('Скрытый текст');
     expect(html).toContain('</details>');
     expect(html).toContain('class="callout callout-danger" data-callout="danger"');
+  });
+
+  it('marks unresolved wikilinks and keeps task lines accurate with frontmatter and callouts', () => {
+    const content = '---\ntitle: Тест\n---\n\n> [!todo] Дела\n> - [ ] пункт\n\n[[Есть]] и [[Нет]]';
+    const html = renderMarkdown(content, { linkTitles: ['Есть'] });
+    expect(html).toContain('class="wikilink" data-target="Есть"');
+    expect(html).toContain('class="wikilink wikilink-unresolved" data-target="Нет"');
+    expect(html).toContain('data-task-line="6"');
+    expect(html).toContain('<p data-source-line="8">');
   });
 
   it('renders inline markdown for table cells', () => {

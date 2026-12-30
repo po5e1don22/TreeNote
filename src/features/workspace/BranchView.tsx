@@ -4,6 +4,8 @@ import { api } from '../../lib/api';
 import { errorMessage } from '../../lib/format';
 import { orderNotesForDisplay } from '../../lib/noteTree';
 import { registerFlusher } from '../../lib/saveFlush';
+import { findNoteByWikilink } from '../../lib/wikilinks';
+import { createNoteNearSource } from '../graph/wikilinkPlacement';
 import type { NoteDocument, NoteSummary } from '../../lib/types';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 
@@ -275,17 +277,28 @@ function BranchNoteEditor({
         ariaLabel={`Текст заметки «${doc.title}»`}
         linkTitles={linkIndex.filter((item) => item.path !== path).map((item) => item.title)}
         onOpenWikilink={(target) => {
-          const normalized = target.trim().toLowerCase();
-          const found =
-            linkIndex.find((item) => item.title.toLowerCase() === normalized) ??
-            linkIndex.find((item) => item.title.toLowerCase().includes(normalized));
-          if (!found) {
-            onToast(`Заметка «${target}» не найдена`);
-            return;
-          }
-          if (found.path !== path) {
-            onOpenNote(found.path);
-          }
+          void (async () => {
+            const found = findNoteByWikilink(linkIndex, target);
+            if (found) {
+              if (found.path !== path) {
+                onOpenNote(found.path);
+              }
+              return;
+            }
+            const title = target.trim();
+            if (!title) {
+              return;
+            }
+            try {
+              const created = await createNoteNearSource(spaceId, path, title);
+              onChanged();
+              if (created.path !== path) {
+                onOpenNote(created.path);
+              }
+            } catch (caught) {
+              onToast(errorMessage(caught));
+            }
+          })();
         }}
         onOpenUrl={(url) => {
           void api.openUrl(url).catch((caught: unknown) => onToast(errorMessage(caught)));

@@ -140,9 +140,11 @@ export interface NoteSummary {
   height: number | null;
   x: number | null;
   y: number | null;
+  pinned: boolean;
   groupId: string | null;
   favorite: boolean;
   excerpt: string;
+  markdownPreview: string;
   preview: string;
   modifiedAt: number;
 }

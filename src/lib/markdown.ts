@@ -5,6 +5,7 @@ import katex from 'katex';
 import footnote from 'markdown-it-footnote';
 
 import { normalizeCalloutType } from './callouts';
+import { isWikilinkResolved } from './wikilinks';
 import type Token from 'markdown-it/lib/token.mjs';
 
 function escapeHtml(text: string): string {
@@ -374,7 +375,7 @@ function createRenderer(): MarkdownItInstance {
   md.block.ruler.before('fence', 'math_block', mathBlockRule);
   md.use(footnote);
 
-  md.renderer.rules.wikilink = (tokens, idx) => {
+  md.renderer.rules.wikilink = (tokens, idx, _options, env) => {
     const token = tokens[idx];
     const meta = (token?.meta ?? {}) as {
       target?: string;
@@ -389,7 +390,12 @@ function createRenderer(): MarkdownItInstance {
       const alt = numeric ? target : alias || target;
       return `<img class="md-embed" data-attachment="${escapeHtml(target)}" alt="${escapeHtml(alt)}"${width}>`;
     }
-    const cls = meta.embedded ? 'wikilink wikilink-embed' : 'wikilink';
+    const renderEnv = env as RenderEnv | undefined;
+    const titles = renderEnv?.linkTitles;
+    let cls = meta.embedded ? 'wikilink wikilink-embed' : 'wikilink';
+    if (titles && target && !isWikilinkResolved(titles, target)) {
+      cls += ' wikilink-unresolved';
+    }
     return `<span class="${cls}" data-target="${escapeHtml(target)}">${escapeHtml(token?.content ?? '')}</span>`;
   };
   md.renderer.rules.image = (tokens, idx) => {
@@ -433,11 +439,15 @@ function createRenderer(): MarkdownItInstance {
       `<pre><code class="${langClass}">${highlighted}</code></pre></div>\n`
     );
   };
-  md.renderer.rules.list_item_open = (tokens, idx, options, _env, self) => {
+  md.renderer.rules.list_item_open = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
     const meta = (token?.meta ?? null) as { task?: boolean } | null;
     if (meta && typeof meta.task === 'boolean') {
-      return `<li class="task-item"><input class="task-checkbox" type="checkbox" disabled${meta.task ? ' checked' : ''}> `;
+      const renderEnv = env as RenderEnv | undefined;
+      const line =
+        token?.map && token.map.length > 0 ? token.map[0] + 1 + (renderEnv?.lineOffset ?? 0) : null;
+      const lineAttr = line !== null ? ` data-task-line="${line}"` : '';
+      return `<li class="task-item"><input class="task-checkbox" type="checkbox"${lineAttr}${meta.task ? ' checked' : ''}> `;
     }
     return self.renderToken(tokens, idx, options);
   };
@@ -470,18 +480,43 @@ function createRenderer(): MarkdownItInstance {
 }
 
 const sourceLineRule: CoreRule = (state) => {
+  const env = state.env as RenderEnv | undefined;
+  const offset = env?.lineOffset ?? 0;
   for (const token of state.tokens) {
     if (token.map && token.nesting === 1 && token.type.endsWith('_open')) {
-      token.attrSet('data-source-line', String(token.map[0] + 1));
+      token.attrSet('data-source-line', String(token.map[0] + 1 + offset));
     }
   }
 };
 
+type RenderEnv = {
+  /** Сдвиг номеров строк при рендере фрагмента без frontmatter/префикса. */
+  lineOffset?: number;
+  /** Известные заголовки заметок для различения существующих и новых вики-ссылок. */
+  linkTitles?: readonly string[];
+};
+
+export interface RenderMarkdownOptions {
+  linkTitles?: readonly string[];
+}
+
 const renderer = createRenderer();
 
+/** Число строк, отрезанных от начала при снятии frontmatter (для карты строк). */
+export function frontmatterLineOffset(content: string): number {
+  const body = stripFrontmatter(content);
+  if (body === content) {
+    return 0;
+  }
+  const removed = content.slice(0, content.length - body.length);
+  return removed.split('\n').length - 1;
+}
+
 /** Рендерит Markdown заметки в безопасный HTML для режима чтения (сырой HTML отключён). */
-export function renderMarkdown(content: string): string {
-  return renderer.render(stripComments(stripFrontmatter(content)));
+export function renderMarkdown(content: string, options: RenderMarkdownOptions = {}): string {
+  const lineOffset = frontmatterLineOffset(content);
+  const env: RenderEnv = { lineOffset, linkTitles: options.linkTitles };
+  return renderer.render(stripComments(stripFrontmatter(content)), env);
 }
 
 /** Рендерит инлайн-Markdown (ячейки таблиц, заголовки и т. п.) в безопасный HTML. */
