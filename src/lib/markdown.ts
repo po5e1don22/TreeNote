@@ -168,6 +168,7 @@ interface CalloutMeta {
 
 const calloutRule: CoreRule = (state) => {
   const tokens = state.tokens;
+  const removals = new Set<number>();
   for (let i = 0; i < tokens.length; i += 1) {
     const open = tokens[i];
     if (open?.type !== 'blockquote_open') {
@@ -194,6 +195,12 @@ const calloutRule: CoreRule = (state) => {
     const marker = match[2] ?? '';
     const title = (match[3] ?? '').trim() || rawType.charAt(0).toUpperCase() + rawType.slice(1);
     inline.content = inline.content.slice(match[0].length);
+    if (!inline.content.trim()) {
+      // Заголовок callout уже выводится отдельно — пустой абзац из-под маркера убираем.
+      removals.add(j);
+      if (tokens[j - 1]?.type === 'paragraph_open') removals.add(j - 1);
+      if (tokens[j + 1]?.type === 'paragraph_close') removals.add(j + 1);
+    }
     const callout: CalloutMeta = {
       group: style.group,
       icon: style.icon,
@@ -219,6 +226,9 @@ const calloutRule: CoreRule = (state) => {
         depth -= 1;
       }
     }
+  }
+  if (removals.size > 0) {
+    state.tokens = tokens.filter((_, index) => !removals.has(index));
   }
 };
 

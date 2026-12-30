@@ -358,7 +358,11 @@
 .md-rendered blockquote.callout > ol,
 .md-rendered details.callout > ul,
 .md-rendered details.callout > ol {
-  margin: 0.25em 0 0;
+  margin: 0.15em 0 0;
+}
+.md-rendered blockquote.callout li.task-item,
+.md-rendered details.callout li.task-item {
+  margin-left: -1.4em;
 }
 .md-rendered blockquote.callout li,
 .md-rendered details.callout li {
@@ -438,6 +442,7 @@
   font-size: 0.78em;
   line-height: 1;
   flex-shrink: 0;
+  font-variant-emoji: text;
 }
 .callout-note,
 .callout-info,
