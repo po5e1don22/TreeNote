@@ -204,9 +204,13 @@ class FootnoteRefWidget extends WidgetType {
         const isDef = defRe.test(line.text);
         const isTarget = this.kind === 'ref' ? isDef : !isDef && refRe.test(line.text);
         if (isTarget) {
-          const pos =
+          const start =
             this.kind === 'ref' ? line.from : line.from + Math.max(0, line.text.search(refRe));
-          view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+          const end =
+            this.kind === 'ref'
+              ? line.to
+              : start + Math.max(1, line.text.match(refRe)?.[0].length ?? 1);
+          view.dispatch({ selection: { anchor: start, head: end }, scrollIntoView: true });
           view.focus();
           break;
         }

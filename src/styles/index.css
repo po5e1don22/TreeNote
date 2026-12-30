@@ -597,11 +597,13 @@ html[data-code-style='obsidian'] .md-rendered .code-block-lang:hover {
   color: var(--ink);
 }
 html[data-code-style='obsidian'] .md-rendered .code-block pre {
-  margin: 0.6em 0;
+  /* Сверху и снизу зарезервировано ровно по одной строке (под ограды ``` при редактировании),
+     поэтому при постановке курсора блок не меняет высоту. */
+  margin: 0;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--group-bg);
-  padding: 14px 16px;
+  padding: 1.38em 16px;
 }
 .md-rendered code {
   font-family: var(--font-mono);
@@ -717,6 +719,9 @@ html[data-centered-content='true'] .md-rendered {
   margin: 0;
 }
 .cm-code-preview .code-block {
+  margin: 0;
+}
+.cm-code-widget {
   margin: 0;
 }
 .cm-code-widget .code-block-lang {
@@ -840,7 +845,7 @@ html[data-centered-content='true'] .md-rendered {
     inset -1px 0 0 var(--line);
 }
 .cm-codeblock-start {
-  padding-top: 10px !important;
+  padding-top: 0 !important;
   border-top-left-radius: 10px;
   border-top-right-radius: 10px;
   box-shadow:
@@ -849,7 +854,7 @@ html[data-centered-content='true'] .md-rendered {
     inset -1px 0 0 var(--line);
 }
 .cm-codeblock-end {
-  padding-bottom: 10px !important;
+  padding-bottom: 0 !important;
   border-bottom-left-radius: 10px;
   border-bottom-right-radius: 10px;
   box-shadow:
@@ -863,4 +868,10 @@ html[data-centered-content='true'] .md-rendered {
 }
 .cm-footnote-ref {
   cursor: pointer;
+}
+
+.footnote-flash {
+  background: var(--selection) !important;
+  border-radius: 6px;
+  transition: background 0.4s;
 }

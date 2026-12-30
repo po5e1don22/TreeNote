@@ -455,6 +455,11 @@ export function NoteEditor({
         const container = readingRef.current;
         const targetEl = container?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
         targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (targetEl) {
+          const highlightEl = targetEl.closest('li') ?? targetEl;
+          highlightEl.classList.add('footnote-flash');
+          window.setTimeout(() => highlightEl.classList.remove('footnote-flash'), 2200);
+        }
         return;
       }
       if (/^(https?:|mailto:)/i.test(href)) {
