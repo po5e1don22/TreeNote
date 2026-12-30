@@ -169,7 +169,7 @@ impl Vault {
             let entry = entry.map_err(|e| CoreError::io(&self.root, e))?;
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || !path.is_dir() {
+            if name.starts_with('.') || name.eq_ignore_ascii_case("backups") || !path.is_dir() {
                 continue;
             }
             folders.push(name);
@@ -373,6 +373,11 @@ impl Vault {
 
     pub fn create_space(&mut self, raw_name: &str) -> Result<SpaceInfo> {
         let desired = sanitize_title(raw_name);
+        if desired.eq_ignore_ascii_case("backups") {
+            return Err(CoreError::InvalidInput(
+                "имя «backups» зарезервировано для папки резервных копий".into(),
+            ));
+        }
         let name = unique_folder_name(&self.root, &desired)?;
         let dir = self.root.join(&name);
         fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
@@ -413,6 +418,11 @@ impl Vault {
         let idx = self.space_index(space_id)?;
         let old_name = self.spaces[idx].name.clone();
         let desired = sanitize_title(raw_name);
+        if desired.eq_ignore_ascii_case("backups") && desired != old_name {
+            return Err(CoreError::InvalidInput(
+                "имя «backups» зарезервировано для папки резервных копий".into(),
+            ));
+        }
         let new_name = if desired == old_name {
             old_name.clone()
         } else {
@@ -1164,6 +1174,12 @@ impl Vault {
             "ask" | "copy" | "link" => settings.files.attachment_mode.clone(),
             _ => "ask".to_string(),
         };
+        settings.backup.directory = settings
+            .backup
+            .directory
+            .take()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
         write_atomic(
             &self.meta_dir.join("settings.json"),
             &serde_json::to_vec_pretty(&settings)?,
@@ -1709,6 +1725,31 @@ impl Vault {
     /// Создаёт резервную копию всего хранилища в zip-архив.
     pub fn create_backup(&self, destination: &Path) -> Result<BackupInfo> {
         crate::backup::create_backup(&self.root, &self.info().name, destination)
+    }
+
+    /// Эффективная папка для сохранения резервных копий (настройка или по умолчанию).
+    pub fn backup_directory(&self) -> PathBuf {
+        self.settings
+            .backup
+            .directory
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::backup::default_backup_directory(&self.root))
+    }
+
+    /// Создаёт копию в папке копий с автоматическим именем.
+    pub fn create_backup_default(&self) -> Result<BackupInfo> {
+        crate::backup::create_backup_in_dir(&self.root, &self.info().name, &self.backup_directory())
+    }
+
+    /// Список существующих резервных копий в папке копий.
+    pub fn list_backups(&self) -> Result<Vec<BackupEntry>> {
+        crate::backup::list_backups(&self.backup_directory())
+    }
+
+    /// Удаляет резервную копию из папки копий.
+    pub fn delete_backup(&self, path: &str) -> Result<()> {
+        crate::backup::delete_backup(&self.backup_directory(), Path::new(path))
     }
 
     // ───────────────────────── Поиск и теги ─────────────────────────

@@ -1117,4 +1117,59 @@ fn backup_export_and_restore_round_trip_keeps_notes_attachments_and_settings() {
     // Повторное восстановление в ту же папку создаёт новую папку с суффиксом.
     let second = treenote_core::backup::restore_backup(&archive, restore_parent.path()).unwrap();
     assert_ne!(second.path, restored.path);
+
+    // Папка копий по умолчанию и пользовательская папка со списком/удалением.
+    let default_dir = vault.backup_directory();
+    assert_eq!(
+        default_dir,
+        dir.path().canonicalize().unwrap().join("backups")
+    );
+    let custom_parent = tempfile::tempdir().unwrap();
+    let custom_dir = custom_parent.path().join("My backups");
+    let mut with_dir = vault.settings();
+    with_dir.backup.directory = Some(format!("  {}  ", custom_dir.display()));
+    vault.set_settings(with_dir).unwrap();
+    assert_eq!(
+        vault.settings().backup.directory.as_deref(),
+        Some(custom_dir.display().to_string().as_str())
+    );
+
+    let created = vault.create_backup_default().unwrap();
+    assert!(custom_dir.is_dir());
+    assert!(created
+        .path
+        .starts_with(custom_dir.display().to_string().as_str()));
+    let list = vault.list_backups().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].note_count, Some(1));
+    assert_eq!(
+        list[0].vault_name.as_deref(),
+        Some(dir.path().file_name().unwrap().to_string_lossy().as_ref())
+    );
+
+    // Нельзя удалить файл вне папки копий.
+    let outside = custom_parent.path().join("outside.zip");
+    fs::write(&outside, b"not a backup").unwrap();
+    assert!(vault.delete_backup(&outside.display().to_string()).is_err());
+    vault.delete_backup(&created.path).unwrap();
+    assert!(vault.list_backups().unwrap().is_empty());
+
+    // Пустая строка сбрасывает папку к значению по умолчанию.
+    let mut cleared = vault.settings();
+    cleared.backup.directory = Some("   ".into());
+    vault.set_settings(cleared).unwrap();
+    assert_eq!(vault.settings().backup.directory, None);
+
+    // Копия по умолчанию лежит в <хранилище>/backups и эта папка не считается пространством.
+    let default_copy = vault.create_backup_default().unwrap();
+    assert!(std::path::Path::new(&default_copy.path)
+        .starts_with(dir.path().canonicalize().unwrap().join("backups")));
+    drop(vault);
+    let reopened_after_backup = open_vault(dir.path());
+    let space_names: Vec<String> = reopened_after_backup
+        .list_spaces()
+        .into_iter()
+        .map(|space| space.name)
+        .collect();
+    assert_eq!(space_names, vec!["Работа".to_string()]);
 }

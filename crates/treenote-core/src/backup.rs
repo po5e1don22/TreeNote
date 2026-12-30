@@ -10,7 +10,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::error::{CoreError, Result};
 use crate::filenames::{sanitize_title, unique_folder_name};
-use crate::model::{BackupInfo, BackupManifest, RestoredBackup};
+use crate::model::{BackupEntry, BackupInfo, BackupManifest, RestoredBackup};
+use crate::util::file_mtime_ms;
 use crate::util::now_ms;
 
 const MANIFEST_NAME: &str = "treenote-backup.json";
@@ -83,7 +84,7 @@ pub fn create_backup(root: &Path, vault_name: &str, destination: &Path) -> Resul
         let entry = entry.map_err(|e| CoreError::io(&root, e))?;
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') || name.eq_ignore_ascii_case("backups") {
             continue;
         }
         let metadata = fs::symlink_metadata(&path).map_err(|e| CoreError::io(&path, e))?;
@@ -229,9 +230,9 @@ fn validate_entry_path(path: &Path, raw_name: &str) -> Result<()> {
                 "недопустимый служебный путь в архиве: {raw_name}"
             )));
         }
-    } else if first.starts_with('.') {
+    } else if first.starts_with('.') || first.eq_ignore_ascii_case("backups") {
         return Err(CoreError::InvalidInput(format!(
-            "недопустимый скрытый путь в архиве: {raw_name}"
+            "недопустимый путь в архиве: {raw_name}"
         )));
     }
     Ok(())
@@ -342,6 +343,92 @@ pub fn restore_backup(archive_path: &Path, target_parent: &Path) -> Result<Resto
         note_count: manifest.note_count,
         file_count: manifest.file_count,
     })
+}
+
+/// Папка резервных копий по умолчанию: `backups/` внутри хранилища.
+pub fn default_backup_directory(root: &Path) -> PathBuf {
+    let canonical = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    canonical.join("backups")
+}
+
+/// Создаёт копию в папке копий с именем по текущей дате и времени.
+pub fn create_backup_in_dir(root: &Path, vault_name: &str, directory: &Path) -> Result<BackupInfo> {
+    fs::create_dir_all(directory).map_err(|e| CoreError::io(directory, e))?;
+    let stamp = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
+    let base = format!("treenote-backup-{stamp}");
+    let mut destination = directory.join(format!("{base}.zip"));
+    let mut suffix = 2;
+    while destination.exists() {
+        destination = directory.join(format!("{base}-{suffix}.zip"));
+        suffix += 1;
+    }
+    create_backup(root, vault_name, &destination)
+}
+
+/// Список zip-копий в папке (новые сверху) с данными из манифеста.
+pub fn list_backups(directory: &Path) -> Result<Vec<BackupEntry>> {
+    if !directory.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(directory).map_err(|e| CoreError::io(directory, e))? {
+        let entry = entry.map_err(|e| CoreError::io(directory, e))?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.to_lowercase().ends_with(".zip") {
+            continue;
+        }
+        let metadata = fs::metadata(&path).map_err(|e| CoreError::io(&path, e))?;
+        let manifest = File::open(&path)
+            .ok()
+            .and_then(|file| ZipArchive::new(file).ok())
+            .and_then(|mut archive| {
+                let mut text = String::new();
+                archive
+                    .by_name(MANIFEST_NAME)
+                    .ok()?
+                    .read_to_string(&mut text)
+                    .ok()?;
+                serde_json::from_str::<BackupManifest>(&text).ok()
+            });
+        entries.push(BackupEntry {
+            file_name: name,
+            path: path.display().to_string(),
+            size_bytes: metadata.len(),
+            modified_at: file_mtime_ms(&path),
+            note_count: manifest.as_ref().map(|m| m.note_count),
+            file_count: manifest.as_ref().map(|m| m.file_count),
+            vault_name: manifest.map(|m| m.vault_name),
+        });
+    }
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.modified_at));
+    Ok(entries)
+}
+
+/// Удаляет копию, только если она лежит непосредственно в папке копий.
+pub fn delete_backup(directory: &Path, path: &Path) -> Result<()> {
+    let dir_canonical = fs::canonicalize(directory).map_err(|e| CoreError::io(directory, e))?;
+    let file_canonical = fs::canonicalize(path).map_err(|e| CoreError::io(path, e))?;
+    if file_canonical.parent() != Some(dir_canonical.as_path()) {
+        return Err(CoreError::InvalidInput(
+            "файл не находится в папке резервных копий".into(),
+        ));
+    }
+    if !file_canonical.is_file()
+        || !file_canonical
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("zip"))
+            .unwrap_or(false)
+    {
+        return Err(CoreError::InvalidInput(
+            "удалить можно только zip-файл резервной копии".into(),
+        ));
+    }
+    fs::remove_file(&file_canonical).map_err(|e| CoreError::io(&file_canonical, e))
 }
 
 #[cfg(test)]

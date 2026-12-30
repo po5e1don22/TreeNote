@@ -46,10 +46,15 @@ export interface FilesSettings {
   deduplicateAttachments: boolean;
 }
 
+export interface BackupSettings {
+  directory: string | null;
+}
+
 export interface VaultSettings {
   appearance: AppearanceSettings;
   editor: EditorSettings;
   files: FilesSettings;
+  backup: BackupSettings;
 }
 
 export interface AppSettings {
@@ -77,6 +82,9 @@ export const DEFAULT_SETTINGS: VaultSettings = {
   files: {
     attachmentMode: 'ask',
     deduplicateAttachments: true,
+  },
+  backup: {
+    directory: null,
   },
 };
 
@@ -272,4 +280,14 @@ export interface RestoredBackup {
   spaces: string[];
   noteCount: number;
   fileCount: number;
+}
+
+export interface BackupEntry {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  noteCount: number | null;
+  fileCount: number | null;
+  vaultName: string | null;
 }

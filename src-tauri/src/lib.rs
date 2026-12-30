@@ -655,23 +655,141 @@ async fn list_tags(
 }
 
 #[tauri::command]
-async fn create_backup(state: State<'_, AppState>, path: String) -> Result<BackupInfo, String> {
-    with_backend(state, move |backend| {
-        backend.vault()?.create_backup(std::path::Path::new(&path))
+async fn create_backup(
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<BackupInfo, String> {
+    with_backend(state, move |backend| match path {
+        Some(path) => backend.vault()?.create_backup(std::path::Path::new(&path)),
+        None => backend.vault()?.create_backup_default(),
     })
     .await
 }
 
 #[tauri::command]
+async fn get_backup_directory(state: State<'_, AppState>) -> Result<String, String> {
+    with_backend(state, |backend| {
+        Ok(backend.vault()?.backup_directory().display().to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupEntry>, String> {
+    with_backend(state, |backend| backend.vault()?.list_backups()).await
+}
+
+#[tauri::command]
+async fn delete_backup(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    with_backend(state, move |backend| backend.vault()?.delete_backup(&path)).await
+}
+
+#[tauri::command]
 async fn restore_backup(
+    state: State<'_, AppState>,
     archive_path: String,
-    target_dir: String,
+    target_dir: Option<String>,
 ) -> Result<RestoredBackup, String> {
+    with_backend(state, move |backend| {
+        let target = match target_dir {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => backend
+                .vault()?
+                .root()
+                .parent()
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(
+                        "не удалось определить папку рядом с текущим хранилищем".into(),
+                    )
+                })?
+                .to_path_buf(),
+        };
+        treenote_core::backup::restore_backup(std::path::Path::new(&archive_path), &target)
+    })
+    .await
+}
+
+/// Открывает папку или файл в системном файловом менеджере единообразно для всех кнопок.
+fn open_in_file_manager_blocking(path: &Path, create_dir: bool) -> Result<(), String> {
+    if create_dir && !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("не удалось создать папку {}: {e}", path.display()))?;
+    }
+    if !path.exists() {
+        return Err(format!("путь не найден: {}", path.display()));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let directory = if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            path.parent().unwrap_or(path).to_path_buf()
+        };
+        let candidates = [
+            "thunar",
+            "dolphin",
+            "nautilus",
+            "nemo",
+            "caja",
+            "pcmanfm",
+            "pcmanfm-qt",
+        ];
+        for binary in candidates {
+            let mut command = std::process::Command::new(binary);
+            if path.is_file() && matches!(binary, "dolphin" | "nautilus") {
+                command.arg("--select").arg(path);
+            } else {
+                command.arg(&directory);
+            }
+            match command.spawn() {
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("не удалось открыть проводник ({binary}): {error}"));
+                }
+            }
+        }
+        std::process::Command::new("xdg-open")
+            .arg(&directory)
+            .spawn()
+            .map_err(|e| format!("не удалось открыть проводник: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = std::process::Command::new("explorer.exe");
+        if path.is_file() {
+            command.arg(format!("/select,{}", path.display()));
+        } else {
+            command.arg(path);
+        }
+        command
+            .spawn()
+            .map_err(|e| format!("не удалось открыть проводник: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("open");
+        if path.is_file() {
+            command.arg("-R").arg(path);
+        } else {
+            command.arg(path);
+        }
+        command
+            .spawn()
+            .map_err(|e| format!("не удалось открыть Finder: {e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("открытие проводника не поддерживается на этой платформе".to_string())
+}
+
+#[tauri::command]
+async fn open_in_file_manager(path: String, create: Option<bool>) -> Result<(), String> {
     run_blocking(move || {
-        treenote_core::backup::restore_backup(
-            std::path::Path::new(&archive_path),
-            std::path::Path::new(&target_dir),
-        )
+        open_in_file_manager_blocking(Path::new(&path), create.unwrap_or(false))
+            .map_err(CoreError::InvalidInput)
     })
     .await
 }
@@ -742,6 +860,10 @@ pub fn run() {
             set_app_settings,
             create_backup,
             restore_backup,
+            get_backup_directory,
+            list_backups,
+            delete_backup,
+            open_in_file_manager,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

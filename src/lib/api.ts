@@ -4,6 +4,7 @@ import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 import type {
   AppSettings,
   AttachmentInfo,
+  BackupEntry,
   BackupInfo,
   CardPosition,
   DeleteResult,
@@ -130,9 +131,14 @@ export const api = {
     invoke<SearchHit[]>('notes_by_tag', { tag, spaceId }),
   listTags: (spaceId: string | null = null) => invoke<TagInfo[]>('list_tags', { spaceId }),
 
-  createBackup: (path: string) => invoke<BackupInfo>('create_backup', { path }),
-  restoreBackup: (archivePath: string, targetDir: string) =>
+  createBackup: (path: string | null = null) => invoke<BackupInfo>('create_backup', { path }),
+  getBackupDirectory: () => invoke<string>('get_backup_directory'),
+  listBackups: () => invoke<BackupEntry[]>('list_backups'),
+  deleteBackup: (path: string) => invoke<void>('delete_backup', { path }),
+  restoreBackup: (archivePath: string, targetDir: string | null = null) =>
     invoke<RestoredBackup>('restore_backup', { archivePath, targetDir }),
+  openInFileManager: (path: string, create = false) =>
+    invoke<void>('open_in_file_manager', { path, create }),
 
   /** Открывает внешнюю ссылку в системном браузере. */
   openUrl: (url: string) => openExternalUrl(url),
