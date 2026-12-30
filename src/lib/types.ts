@@ -170,3 +170,21 @@ export interface AttachmentInfo {
   size: number;
   markdown: string;
 }
+
+export interface SearchHit {
+  spaceId: string;
+  spaceName: string;
+  path: string;
+  title: string;
+  kind: 'title' | 'content' | 'tag';
+  score: number;
+  snippet: string;
+  /** Диапазоны подсветки в символах строки snippet. */
+  highlights: Array<[number, number]>;
+  modifiedAt: number;
+}
+
+export interface TagInfo {
+  tag: string;
+  count: number;
+}

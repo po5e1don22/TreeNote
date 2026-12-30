@@ -46,6 +46,8 @@ export interface MarkdownEditorHandle {
   insertText: (text: string) => void;
   captureScrollAnchor: () => LineAnchor | null;
   scrollToAnchor: (anchor: LineAnchor) => void;
+  selectRange: (from: number, to: number) => void;
+  setTopInset: (px: number) => void;
   focus: () => void;
 }
 
@@ -62,6 +64,10 @@ interface MarkdownEditorProps {
   onOpenUrl?: (url: string) => void;
   /** Вставка изображения из буфера обмена. */
   onPasteImage?: (file: File) => void;
+  /** Ctrl/Cmd+клик по тегу `#тег`. */
+  onOpenTag?: (tag: string) => void;
+  /** Сообщает DOM-скроллер редактора (для встраивания панели свойств в поток заметки). */
+  onScrollerReady?: (scroller: HTMLElement) => void;
 }
 
 /** Источник автодополнения: после `[[` подсказывает заголовки заметок пространства. */
@@ -189,6 +195,8 @@ export function MarkdownEditor({
   onOpenWikilink,
   onOpenUrl,
   onPasteImage,
+  onOpenTag,
+  onScrollerReady,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -196,6 +204,8 @@ export function MarkdownEditor({
   const onOpenWikilinkRef = useRef(onOpenWikilink);
   const onOpenUrlRef = useRef(onOpenUrl);
   const onPasteImageRef = useRef(onPasteImage);
+  const onOpenTagRef = useRef(onOpenTag);
+  const onScrollerReadyRef = useRef(onScrollerReady);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
 
@@ -211,6 +221,14 @@ export function MarkdownEditor({
   useEffect(() => {
     onPasteImageRef.current = onPasteImage;
   }, [onPasteImage]);
+
+  useEffect(() => {
+    onOpenTagRef.current = onOpenTag;
+  }, [onOpenTag]);
+
+  useEffect(() => {
+    onScrollerReadyRef.current = onScrollerReady;
+  }, [onScrollerReady]);
 
   useEffect(() => {
     titlesRef.current = linkTitles ?? [];
@@ -275,6 +293,15 @@ export function MarkdownEditor({
                 event.preventDefault();
                 onOpenUrlRef.current?.(link.dataset.href);
                 return true;
+              }
+              const tag = target.closest<HTMLElement>('.cm-tag');
+              if (tag && onOpenTagRef.current) {
+                const raw = (tag.textContent ?? '').replace(/^#/, '').trim();
+                if (raw) {
+                  event.preventDefault();
+                  onOpenTagRef.current(raw);
+                  return true;
+                }
               }
               return false;
             },
@@ -357,6 +384,7 @@ export function MarkdownEditor({
     });
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    onScrollerReadyRef.current?.(view.scrollDOM);
     if (handleRef) {
       handleRef.current = {
         applyFormat: (action) => {
@@ -407,6 +435,27 @@ export function MarkdownEditor({
           const block = view.lineBlockAt(pos);
           const screenTop = view.documentTop + block.top;
           scroller.scrollTop += screenTop - (rect.top + anchor.offset);
+        },
+        selectRange: (from, to) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          const max = view.state.doc.length;
+          const start = Math.max(0, Math.min(from, max));
+          const end = Math.max(start, Math.min(to, max));
+          view.dispatch({
+            selection: { anchor: start, head: end },
+            effects: EditorView.scrollIntoView(start, { y: 'center' }),
+          });
+        },
+        setTopInset: (px) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          view.contentDOM.style.paddingTop = `${20 + Math.max(0, px)}px`;
+          view.requestMeasure();
         },
         focus: () => viewRef.current?.focus(),
       };

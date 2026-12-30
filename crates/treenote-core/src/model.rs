@@ -362,3 +362,28 @@ pub struct AttachmentInfo {
     /// Готовая Markdown-вставка для заметки.
     pub markdown: String,
 }
+
+/// Результат поиска по заметкам (заголовок или содержимое).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub space_id: String,
+    pub space_name: String,
+    pub path: String,
+    pub title: String,
+    /// `title` | `content` | `tag`
+    pub kind: String,
+    pub score: f64,
+    pub snippet: String,
+    /// Диапазоны подсветки в символах строки `snippet`: [начало, конец).
+    pub highlights: Vec<[usize; 2]>,
+    pub modified_at: i64,
+}
+
+/// Тег и число заметок с ним.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagInfo {
+    pub tag: String,
+    pub count: usize,
+}

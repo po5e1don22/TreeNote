@@ -3,7 +3,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
 import { hydrateAttachmentImages, isImageAttachment } from '../../lib/attachments';
-import { renderMarkdown, renderMathHtml } from '../../lib/markdown';
+import { renderInlineMarkdown, renderMarkdown, renderMathHtml } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
@@ -261,13 +261,46 @@ class TableEditorWidget extends WidgetType {
     const thead = document.createElement('thead');
     const headerRow = document.createElement('tr');
     const tbody = document.createElement('tbody');
+    const cellValue = (cell: HTMLElement) =>
+      cell.dataset.editing === '1'
+        ? (cell.textContent ?? '')
+        : (cell.dataset.source ?? cell.textContent ?? '');
     const makeCell = (tag: 'th' | 'td', text: string, row: number, col: number) => {
       const cell = document.createElement(tag);
-      cell.textContent = text;
-      cell.contentEditable = 'true';
-      cell.spellcheck = false;
+      cell.dataset.source = text;
       cell.dataset.row = String(row);
       cell.dataset.col = String(col);
+      cell.contentEditable = 'true';
+      cell.spellcheck = false;
+      // Вне редактирования ячейка показывает отформатированный Markdown,
+      // при фокусе — исходный текст (как в Obsidian).
+      cell.innerHTML = renderInlineMarkdown(text);
+      cell.addEventListener('focus', () => {
+        if (cell.dataset.editing === '1') {
+          return;
+        }
+        cell.dataset.editing = '1';
+        cell.textContent = cell.dataset.source ?? '';
+        const selection = window.getSelection();
+        if (selection) {
+          const range = document.createRange();
+          range.selectNodeContents(cell);
+          range.collapse(false);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+      });
+      cell.addEventListener('input', () => {
+        cell.dataset.source = cell.textContent ?? '';
+      });
+      cell.addEventListener('blur', () => {
+        if (cell.dataset.editing !== '1') {
+          return;
+        }
+        cell.dataset.editing = '0';
+        cell.dataset.source = cell.textContent ?? '';
+        cell.innerHTML = renderInlineMarkdown(cell.dataset.source);
+      });
       return cell;
     };
     parsed.header.forEach((cell, col) => {
@@ -299,11 +332,9 @@ class TableEditorWidget extends WidgetType {
     wrapper.append(addRowButton, addColButton);
 
     const readTable = (): ParsedTable => {
-      const header = Array.from(headerRow.querySelectorAll<HTMLElement>('th')).map(
-        (cell) => cell.textContent ?? '',
-      );
+      const header = Array.from(headerRow.querySelectorAll<HTMLElement>('th')).map(cellValue);
       const rows = Array.from(tbody.querySelectorAll<HTMLElement>('tr')).map((tr) =>
-        Array.from(tr.querySelectorAll<HTMLElement>('td')).map((cell) => cell.textContent ?? ''),
+        Array.from(tr.querySelectorAll<HTMLElement>('td')).map(cellValue),
       );
       return { header, align: [...parsed.align], rows };
     };

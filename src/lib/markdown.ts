@@ -484,4 +484,9 @@ export function renderMarkdown(content: string): string {
   return renderer.render(stripComments(stripFrontmatter(content)));
 }
 
+/** Рендерит инлайн-Markdown (ячейки таблиц, заголовки и т. п.) в безопасный HTML. */
+export function renderInlineMarkdown(text: string): string {
+  return renderer.renderInline(text);
+}
+
 export type { Token };

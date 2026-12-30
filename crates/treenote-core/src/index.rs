@@ -10,8 +10,9 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::{CoreError, Result};
+use crate::search::stemmed_index_text;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Строка индекса с данными одной заметки.
 #[derive(Debug, Clone)]
@@ -164,9 +165,10 @@ impl Index {
             |row| row.get(0),
         )?;
         tx.execute("DELETE FROM notes_fts WHERE rowid = ?1", params![row_id])?;
+        let stemmed_body = stemmed_index_text(&note.title, &note.plain_text);
         tx.execute(
             "INSERT INTO notes_fts(rowid, space_id, path, title, body) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![row_id, space_id, path, note.title, note.plain_text],
+            params![row_id, space_id, path, note.title, stemmed_body],
         )?;
         tx.commit()?;
         Ok(())
@@ -209,6 +211,65 @@ impl Index {
             )
             .optional()?;
         Ok(note)
+    }
+
+    /// Полнотекстовый поиск по стеммированному FTS5-индексу.
+    /// Возвращает (space_id, path, title, plain_text), отсортированные по релевантности.
+    pub fn search_fts(
+        &self,
+        match_query: &str,
+        space_id: Option<&str>,
+    ) -> Result<Vec<(String, String, String, String)>> {
+        if match_query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT n.space_id, n.path, n.title, n.plain_text
+             FROM notes_fts f
+             JOIN notes n ON n.id = f.rowid
+             WHERE notes_fts MATCH ?1
+               AND (?2 IS NULL OR n.space_id = ?2)
+             ORDER BY bm25(notes_fts), n.modified_at DESC
+             LIMIT 100",
+        )?;
+        let rows = stmt.query_map(params![match_query, space_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Список всех заголовков и путей для нечёткого поиска (с опциональным фильтром).
+    pub fn list_titles(
+        &self,
+        space_id: Option<&str>,
+    ) -> Result<Vec<(String, String, String, i64)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT space_id, path, title, modified_at
+             FROM notes
+             WHERE (?1 IS NULL OR space_id = ?1)",
+        )?;
+        let rows = stmt.query_map(params![space_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
     }
 
     pub fn note_count(&self) -> Result<usize> {

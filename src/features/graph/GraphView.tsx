@@ -54,6 +54,7 @@ export interface GraphHandle {
   groupSelected: () => void;
   openSelected: () => void;
   openBranch: () => void;
+  focusNote: (path: string) => void;
 }
 
 interface GraphViewProps {
@@ -63,6 +64,8 @@ interface GraphViewProps {
   handleRef: MutableRefObject<GraphHandle | null>;
   onOpenNote: (spaceId: string, path: string) => void;
   onOpenBranch: (spaceId: string, path: string) => void;
+  focusPath?: string | null;
+  onFocusHandled?: () => void;
   onToast: (message: string) => void;
   onChanged: () => void;
 }
@@ -250,6 +253,8 @@ export function GraphView({
   handleRef,
   onOpenNote,
   onOpenBranch,
+  focusPath = null,
+  onFocusHandled,
   onToast,
   onChanged,
 }: GraphViewProps) {
@@ -344,6 +349,40 @@ export function GraphView({
     // Первичное вписывание — один раз после загрузки заметок.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes]);
+
+  const focusNote = useCallback(
+    (path: string) => {
+      const el = containerRef.current;
+      const card = layoutRef.current.cards.get(path);
+      if (!el || !card) {
+        return;
+      }
+      applySelection(new Set([path]));
+      setSelectedGroupId(null);
+      const rect = el.getBoundingClientRect();
+      const vp = viewportRef.current;
+      const centerX = (card.x + card.width / 2) * vp.zoom + vp.panX;
+      const centerY = (card.y + card.height / 2) * vp.zoom + vp.panY;
+      applyViewport({
+        ...vp,
+        panX: vp.panX + rect.width / 2 - centerX,
+        panY: vp.panY + rect.height / 2 - centerY,
+      });
+    },
+    [applySelection, applyViewport],
+  );
+
+  useEffect(() => {
+    if (!focusPath || notes === null) {
+      return;
+    }
+    if (layout.cards.has(focusPath)) {
+      focusNote(focusPath);
+      onFocusHandled?.();
+    } else if (layout.cards.size > 0) {
+      onFocusHandled?.();
+    }
+  }, [focusPath, notes, layout, focusNote, onFocusHandled]);
 
   // Колесо мыши — зум к курсору; нужен не-пассивный слушатель, чтобы отменить прокрутку страницы.
   useEffect(() => {
@@ -1187,11 +1226,12 @@ export function GraphView({
       groupSelected: () => void actionsRef.current.groupSelected(),
       openSelected: () => actionsRef.current.openSelected(),
       openBranch: () => openBranchSelected(),
+      focusNote: (path) => focusNote(path),
     };
     return () => {
       handleRef.current = null;
     };
-  }, [handleRef, openBranchSelected]);
+  }, [handleRef, openBranchSelected, focusNote]);
 
   useEffect(() => {
     const isTyping = (target: EventTarget | null) =>

@@ -11,6 +11,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Plus,
+  Search as SearchIcon,
   Settings,
   Star,
   Trash2,
@@ -40,6 +41,7 @@ import {
 import { BranchView } from './BranchView';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { NoteEditor } from './NoteEditor';
+import { SearchDialog } from './SearchDialog';
 import { SettingsDialog } from './SettingsDialog';
 import { TrashDialog } from './TrashDialog';
 import { VaultSwitcher } from './VaultSwitcher';
@@ -90,6 +92,12 @@ export function WorkspaceScreen({
   const [trashOpen, setTrashOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialQuery, setSearchInitialQuery] = useState('');
+  const [pendingGraphFocus, setPendingGraphFocus] = useState<{
+    spaceId: string;
+    path: string;
+  } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [iconPickerSpaceId, setIconPickerSpaceId] = useState<string | null>(null);
   const [tabMenu, setTabMenu] = useState<TabMenuState | null>(null);
@@ -479,16 +487,30 @@ export function WorkspaceScreen({
     await onSwitchVault(path);
   };
 
+  const openWorkspaceSearch = useCallback((query = '') => {
+    setSearchInitialQuery(query);
+    setSearchOpen(true);
+  }, []);
+
+  const openNoteSearch = useCallback(
+    (tag: string) => {
+      openWorkspaceSearch(`#${tag.replace(/^#/, '')}`);
+    },
+    [openWorkspaceSearch],
+  );
+
   // ───────────── Горячие клавиши и палитра ─────────────
 
   const actionsRef = useRef({
     togglePalette: () => {},
     newGraphTab: () => {},
     closeActiveTab: () => {},
+    openSearch: () => {},
   });
   useEffect(() => {
     actionsRef.current = {
       togglePalette: () => setPaletteOpen((open) => !open),
+      openSearch: () => openWorkspaceSearch(''),
       newGraphTab: () => {
         const active = tabsRef.current.find((tab) => tab.id === activeTabIdRef.current);
         if (active) {
@@ -510,7 +532,10 @@ export function WorkspaceScreen({
       if (!mod || event.altKey) {
         return;
       }
-      if (event.code === 'KeyP') {
+      if (event.code === 'KeyF' && event.shiftKey) {
+        event.preventDefault();
+        actionsRef.current.openSearch();
+      } else if (event.code === 'KeyP') {
         event.preventDefault();
         actionsRef.current.togglePalette();
       } else if (event.code === 'KeyT') {
@@ -519,6 +544,9 @@ export function WorkspaceScreen({
       } else if (event.code === 'KeyW') {
         event.preventDefault();
         actionsRef.current.closeActiveTab();
+      } else if (event.code === 'Comma' && !event.shiftKey) {
+        event.preventDefault();
+        setSettingsOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -604,6 +632,12 @@ export function WorkspaceScreen({
         },
       );
     }
+    list.push({
+      id: 'workspace-search',
+      title: 'Поиск по хранилищу',
+      hint: 'Ctrl+Shift+F',
+      run: () => openWorkspaceSearch(''),
+    });
     if (activeTab) {
       list.push(
         {
@@ -641,7 +675,7 @@ export function WorkspaceScreen({
     list.push({ id: 'trash', title: 'Открыть корзину', run: () => setTrashOpen(true) });
     list.push({ id: 'settings', title: 'Настройки оформления', run: () => setSettingsOpen(true) });
     return list;
-  }, [activeTab, activeSpace, openSpaceTab, closeTab, showToast]);
+  }, [activeTab, activeSpace, openSpaceTab, closeTab, showToast, openWorkspaceSearch]);
 
   const tabTitle = (tab: TabState) => {
     if (tab.kind === 'note') {
@@ -681,13 +715,14 @@ export function WorkspaceScreen({
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => openWorkspaceSearch('')}
+            title="Поиск по хранилищу (Ctrl+Shift+F)"
             className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/40 hover:text-ink"
           >
-            <Command size={14} aria-hidden />
-            Команды
+            <SearchIcon size={14} aria-hidden />
+            Поиск
             <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
-              Ctrl+P
+              Ctrl+Shift+F
             </kbd>
           </button>
           <button
@@ -697,15 +732,6 @@ export function WorkspaceScreen({
           >
             <Trash2 size={15} aria-hidden />
             Корзина
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="Настройки"
-            aria-label="Настройки"
-            className="flex size-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line/40 hover:text-ink"
-          >
-            <Settings size={15} aria-hidden />
           </button>
           <ThemeToggle />
         </div>
@@ -750,20 +776,40 @@ export function WorkspaceScreen({
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                updateSettings({
-                  ...settings,
-                  appearance: { ...settings.appearance, sidebarCollapsed: false },
-                })
-              }
-              title="Избранные заметки"
-              aria-label="Избранные заметки"
-              className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-accent"
-            >
-              <Star size={16} aria-hidden />
-            </button>
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    ...settings,
+                    appearance: { ...settings.appearance, sidebarCollapsed: false },
+                  })
+                }
+                title="Избранные заметки"
+                aria-label="Избранные заметки"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-accent"
+              >
+                <Star size={16} aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                title="Команды (Ctrl+P)"
+                aria-label="Команды (Ctrl+P)"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-ink"
+              >
+                <Command size={16} aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title="Настройки (Ctrl+,)"
+                aria-label="Настройки (Ctrl+,)"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-ink"
+              >
+                <Settings size={16} aria-hidden />
+              </button>
+            </div>
           </aside>
         ) : (
           <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/30">
@@ -902,8 +948,38 @@ export function WorkspaceScreen({
               )}
             </div>
 
-            <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
-              {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+            <div className="border-t border-line px-3 py-2">
+              <div className="flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  title="Команды (Ctrl+P)"
+                  aria-label="Команды (Ctrl+P)"
+                  className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <Command size={15} className="shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">Команды</span>
+                  <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
+                    Ctrl+P
+                  </kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Настройки (Ctrl+,)"
+                  aria-label="Настройки (Ctrl+,)"
+                  className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <Settings size={15} className="shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">Настройки</span>
+                  <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
+                    Ctrl+,
+                  </kbd>
+                </button>
+              </div>
+              <div className="px-1 pt-1.5 font-mono text-[10px] text-muted">
+                {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+              </div>
             </div>
           </aside>
         )}
@@ -988,6 +1064,10 @@ export function WorkspaceScreen({
                 handleRef={graphRef}
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
                 onOpenBranch={(spaceId, path) => void openBranchTab(spaceId, path)}
+                focusPath={
+                  pendingGraphFocus?.spaceId === activeTab.spaceId ? pendingGraphFocus.path : null
+                }
+                onFocusHandled={() => setPendingGraphFocus(null)}
                 onToast={showToast}
                 onChanged={bumpData}
               />
@@ -1004,6 +1084,7 @@ export function WorkspaceScreen({
                 onDeleted={() => void closeTab(activeTab.id)}
                 onOpenGraph={() => void openSpaceTab(activeTab.spaceId)}
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
+                onOpenTag={openNoteSearch}
                 onToast={showToast}
                 onChanged={bumpData}
                 spaceDir={
@@ -1126,6 +1207,19 @@ export function WorkspaceScreen({
           recent={recent}
           onClose={() => setSwitcherOpen(false)}
           onOpen={handleSwitchVault}
+        />
+      )}
+      {searchOpen && (
+        <SearchDialog
+          initialQuery={searchInitialQuery}
+          onClose={() => setSearchOpen(false)}
+          onOpenNote={(spaceId, path) => {
+            void openNoteTab(spaceId, path);
+          }}
+          onShowOnGraph={(spaceId, path) => {
+            setPendingGraphFocus({ spaceId, path });
+            void openSpaceTab(spaceId);
+          }}
         />
       )}
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
