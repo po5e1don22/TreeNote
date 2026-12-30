@@ -1262,3 +1262,12 @@ html[data-centered-content='false'] .cm-properties-host-inner {
 .graph-card-content .callout-title {
   margin: 0;
 }
+
+/* Текст внутри карточек графа всегда прижат к левому краю, без центрирования колонки заметки */
+html[data-centered-content='true'] .graph-card-content,
+.graph-card-content {
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  text-align: left;
+}
