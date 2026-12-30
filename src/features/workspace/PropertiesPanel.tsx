@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 import {
@@ -16,6 +16,8 @@ interface PropertiesPanelProps {
   onChange: (next: string) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  /** Счётчик запросов «добавить свойство» из панели инструментов. */
+  addRequest?: number;
 }
 
 function splitInputValues(value: string): string[] {
@@ -79,6 +81,7 @@ export function PropertiesPanel({
   onChange,
   collapsed,
   onToggleCollapsed,
+  addRequest = 0,
 }: PropertiesPanelProps) {
   const info = useMemo(() => parseFrontmatter(content), [content]);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -87,7 +90,16 @@ export function PropertiesPanel({
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
 
-  if (!info.present || info.entries.length === 0) {
+  useEffect(() => {
+    if (addRequest > 0) {
+      setAdding(true);
+    }
+  }, [addRequest]);
+
+  if (!info.present && !adding) {
+    return null;
+  }
+  if (info.present && info.entries.length === 0 && !adding) {
     return null;
   }
 

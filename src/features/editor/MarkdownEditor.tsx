@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import {
   autocompletion,
   closeBrackets,
@@ -34,9 +34,18 @@ import { parseFrontmatter } from '../../lib/frontmatter';
 import { livePreview } from './livePreview';
 import { extractWikilinkQuery, filterWikilinkTitles } from './wikilinkCompletion';
 
+export interface LineAnchor {
+  /** Номер строки документа (1-based). */
+  line: number;
+  /** Смещение верхней границы строки относительно верха области прокрутки (px). */
+  offset: number;
+}
+
 export interface MarkdownEditorHandle {
   applyFormat: (action: FormatAction) => void;
   insertText: (text: string) => void;
+  captureScrollAnchor: () => LineAnchor | null;
+  scrollToAnchor: (anchor: LineAnchor) => void;
   focus: () => void;
 }
 
@@ -207,7 +216,7 @@ export function MarkdownEditor({
     titlesRef.current = linkTitles ?? [];
   }, [linkTitles]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) {
       return undefined;
@@ -341,6 +350,37 @@ export function MarkdownEditor({
           });
           view.focus();
         },
+        captureScrollAnchor: () => {
+          const view = viewRef.current;
+          if (!view) {
+            return null;
+          }
+          const scroller = view.scrollDOM;
+          const rect = scroller.getBoundingClientRect();
+          const pos =
+            view.posAtCoords({ x: rect.left + 40, y: rect.top + 4 }) ??
+            view.posAtCoords({ x: rect.left + 40, y: rect.top + 20 });
+          if (pos === null) {
+            return null;
+          }
+          const line = view.state.doc.lineAt(pos).number;
+          const block = view.lineBlockAt(pos);
+          const screenTop = view.documentTop + block.top;
+          return { line, offset: screenTop - rect.top };
+        },
+        scrollToAnchor: (anchor) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          const lineNumber = Math.max(1, Math.min(anchor.line, view.state.doc.lines));
+          const pos = view.state.doc.line(lineNumber).from;
+          const scroller = view.scrollDOM;
+          const rect = scroller.getBoundingClientRect();
+          const block = view.lineBlockAt(pos);
+          const screenTop = view.documentTop + block.top;
+          scroller.scrollTop += screenTop - (rect.top + anchor.offset);
+        },
         focus: () => viewRef.current?.focus(),
       };
     }
@@ -363,7 +403,10 @@ export function MarkdownEditor({
     if (value === current) {
       return;
     }
+    const scrollTop = view.scrollDOM.scrollTop;
     view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+    // Внешнее изменение (например, правка свойств) не должно уводить заметку в начало.
+    view.scrollDOM.scrollTop = scrollTop;
   }, [value]);
 
   return <div ref={hostRef} data-markdown-editor className="h-full min-h-0" />;

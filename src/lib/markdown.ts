@@ -369,6 +369,7 @@ function createRenderer(): MarkdownItInstance {
   md.inline.ruler.before('emphasis', 'tag', tagRule);
   md.core.ruler.before('inline', 'task_lists', taskListRule);
   md.core.ruler.before('inline', 'callouts', calloutRule);
+  md.core.ruler.push('source_lines', sourceLineRule);
   md.inline.ruler.after('escape', 'math_inline', mathInlineRule);
   md.block.ruler.before('fence', 'math_block', mathBlockRule);
   md.use(footnote);
@@ -401,8 +402,11 @@ function createRenderer(): MarkdownItInstance {
     return `<img class="md-embed" data-attachment="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
   };
   md.renderer.rules.math_inline = (tokens, idx) => renderMath(tokens[idx]?.content ?? '', false);
-  md.renderer.rules.math_block = (tokens, idx) =>
-    `<div class="math-block">${renderMath(tokens[idx]?.content ?? '', true)}</div>\n`;
+  md.renderer.rules.math_block = (tokens, idx) => {
+    const token = tokens[idx];
+    const line = token?.map ? ` data-source-line="${token.map[0] + 1}"` : '';
+    return `<div class="math-block"${line}>${renderMath(token?.content ?? '', true)}</div>\n`;
+  };
   md.renderer.rules.tag = (tokens, idx) => {
     return `<span class="tag">${escapeHtml(tokens[idx]?.content ?? '')}</span>`;
   };
@@ -414,14 +418,16 @@ function createRenderer(): MarkdownItInstance {
     const info = md.utils.unescapeAll(token.info ?? '').trim();
     const language = (info.split(/\s+/)[0] ?? '').trim();
     if (language.toLowerCase() === 'mermaid') {
-      return `<div class="mermaid-diagram">${escapeHtml(token.content)}</div>\n`;
+      const sourceLine = token.map ? ` data-source-line="${token.map[0] + 1}"` : '';
+      return `<div class="mermaid-diagram"${sourceLine}>${escapeHtml(token.content)}</div>\n`;
     }
     const highlighted = highlightCode(token.content, language);
     const label = escapeHtml(language || 'текст');
     const langClass = language ? `hljs language-${escapeHtml(language)}` : 'hljs';
     const langAttr = language ? ` data-language="${escapeHtml(language)}"` : '';
+    const sourceLine = token.map ? ` data-source-line="${token.map[0] + 1}"` : '';
     return (
-      `<div class="code-block"${langAttr}>` +
+      `<div class="code-block"${langAttr}${sourceLine}>` +
       `<div class="code-block-header"><button type="button" class="code-block-lang" data-code-copy title="Копировать код">${label}</button>` +
       `<button type="button" class="code-copy-btn" data-code-copy>Копировать</button></div>` +
       `<pre><code class="${langClass}">${highlighted}</code></pre></div>\n`
@@ -445,7 +451,8 @@ function createRenderer(): MarkdownItInstance {
     const titleHtml =
       `<span class="callout-icon">${escapeHtml(callout.icon)}</span>` +
       `<span class="callout-title-text">${escapeHtml(callout.title)}</span>`;
-    const attrs = `class="callout callout-${escapeHtml(callout.group)}" data-callout="${escapeHtml(callout.rawType)}"`;
+    const sourceLine = token?.map ? ` data-source-line="${token.map[0] + 1}"` : '';
+    const attrs = `class="callout callout-${escapeHtml(callout.group)}" data-callout="${escapeHtml(callout.rawType)}"${sourceLine}`;
     if (callout.fold) {
       return `<details ${attrs}${callout.fold === 'open' ? ' open' : ''}><summary class="callout-title">${titleHtml}</summary>\n`;
     }
@@ -461,6 +468,14 @@ function createRenderer(): MarkdownItInstance {
   };
   return md;
 }
+
+const sourceLineRule: CoreRule = (state) => {
+  for (const token of state.tokens) {
+    if (token.map && token.nesting === 1 && token.type.endsWith('_open')) {
+      token.attrSet('data-source-line', String(token.map[0] + 1));
+    }
+  }
+};
 
 const renderer = createRenderer();
 

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -24,6 +25,7 @@ import {
   Link2,
   List,
   ListChecks,
+  ListPlus,
   ListOrdered,
   MessageSquareQuote,
   Minus,
@@ -43,7 +45,11 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
 import { Modal, primaryButtonClass, secondaryButtonClass } from '../../components/Modal';
-import { MarkdownEditor, type MarkdownEditorHandle } from '../editor/MarkdownEditor';
+import {
+  MarkdownEditor,
+  type LineAnchor,
+  type MarkdownEditorHandle,
+} from '../editor/MarkdownEditor';
 import { PropertiesPanel } from './PropertiesPanel';
 import type { FormatAction } from '../editor/formatting';
 import { api } from '../../lib/api';
@@ -151,12 +157,13 @@ export function NoteEditor({
   const [mode, setMode] = useState<'edit' | 'read'>('edit');
   const [backlinks, setBacklinks] = useState<Array<{ path: string; title: string }>>([]);
   const [noteIndex, setNoteIndex] = useState<Array<{ path: string; title: string }>>([]);
-  const [showBacklinks, setShowBacklinks] = useState(true);
+  const [showBacklinks, setShowBacklinks] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [attachmentChoice, setAttachmentChoice] = useState<{
     path: string;
     name: string;
   } | null>(null);
+  const [addPropertyRequest, setAddPropertyRequest] = useState(0);
 
   const docRef = useRef<NoteDocument | null>(null);
   const contentRef = useRef('');
@@ -171,7 +178,7 @@ export function NoteEditor({
   const editorHandleRef: MutableRefObject<MarkdownEditorHandle | null> = useRef(null);
   const readingRef = useRef<HTMLDivElement | null>(null);
   const contentWrapRef = useRef<HTMLDivElement | null>(null);
-  const scrollRatioRef = useRef<number | null>(null);
+  const pendingAnchorRef = useRef<LineAnchor | null>(null);
   const toggleModeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -476,12 +483,23 @@ export function NoteEditor({
   );
 
   const toggleMode = () => {
-    const scroller = contentWrapRef.current?.querySelector<HTMLElement>(
-      '.cm-scroller, .md-rendered',
-    );
-    if (scroller) {
-      const max = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
-      scrollRatioRef.current = scroller.scrollTop / max;
+    if (mode === 'edit') {
+      pendingAnchorRef.current = editorHandleRef.current?.captureScrollAnchor() ?? null;
+    } else {
+      const scroller = readingRef.current;
+      if (scroller) {
+        const rect = scroller.getBoundingClientRect();
+        const candidates = Array.from(scroller.querySelectorAll<HTMLElement>('[data-source-line]'));
+        const first = candidates.find(
+          (element) => element.getBoundingClientRect().bottom > rect.top + 1,
+        );
+        if (first) {
+          pendingAnchorRef.current = {
+            line: Number(first.dataset.sourceLine),
+            offset: first.getBoundingClientRect().top - rect.top,
+          };
+        }
+      }
     }
     setMode((current) => (current === 'edit' ? 'read' : 'edit'));
   };
@@ -489,22 +507,35 @@ export function NoteEditor({
     toggleModeRef.current = toggleMode;
   });
 
-  useEffect(() => {
-    const ratio = scrollRatioRef.current;
-    if (ratio === null) {
-      return undefined;
+  // Восстанавливаем позицию по строке-якорю до отрисовки кадра — без прыжка содержимого.
+  useLayoutEffect(() => {
+    const anchor = pendingAnchorRef.current;
+    if (!anchor) {
+      return;
     }
-    // Ждём отрисовку нового режима и восстанавливаем позицию прокрутки.
-    const timer = window.setTimeout(() => {
-      const scroller = contentWrapRef.current?.querySelector<HTMLElement>(
-        '.cm-scroller, .md-rendered',
-      );
-      if (scroller) {
-        scroller.scrollTop = ratio * Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    pendingAnchorRef.current = null;
+    if (mode === 'read') {
+      const scroller = readingRef.current;
+      if (!scroller) {
+        return;
       }
-      scrollRatioRef.current = null;
-    }, 60);
-    return () => window.clearTimeout(timer);
+      const rect = scroller.getBoundingClientRect();
+      const candidates = Array.from(scroller.querySelectorAll<HTMLElement>('[data-source-line]'));
+      if (candidates.length === 0) {
+        return;
+      }
+      const exact = candidates.find(
+        (element) => Number(element.dataset.sourceLine) === anchor.line,
+      );
+      const next = candidates.find((element) => Number(element.dataset.sourceLine) >= anchor.line);
+      const target = exact ?? next ?? candidates[candidates.length - 1];
+      if (target) {
+        const contentTop = target.getBoundingClientRect().top - rect.top + scroller.scrollTop;
+        scroller.scrollTop = Math.max(0, contentTop - anchor.offset);
+      }
+    } else {
+      editorHandleRef.current?.scrollToAnchor(anchor);
+    }
   }, [mode]);
 
   useEffect(() => {
@@ -517,7 +548,14 @@ export function NoteEditor({
     if (mode === 'read') {
       hydrateAttachmentImages(readingRef.current);
     }
-  }, [mode, content, spaceDir, path, content]);
+  }, [mode, content, spaceDir, path]);
+
+  const requestAddProperty = () => {
+    if (propertiesCollapsed) {
+      onTogglePropertiesCollapsed();
+    }
+    setAddPropertyRequest((value) => value + 1);
+  };
 
   const chooseAttachment = async (copy: boolean) => {
     const choice = attachmentChoice;
@@ -788,6 +826,16 @@ export function NoteEditor({
           >
             <ImagePlus size={15} aria-hidden />
           </button>
+          <button
+            type="button"
+            title="Добавить свойство заметки"
+            aria-label="Добавить свойство заметки"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={requestAddProperty}
+            className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+          >
+            <ListPlus size={15} aria-hidden />
+          </button>
         </div>
       )}
 
@@ -796,6 +844,7 @@ export function NoteEditor({
         onChange={handleContentChange}
         collapsed={propertiesCollapsed}
         onToggleCollapsed={onTogglePropertiesCollapsed}
+        addRequest={addPropertyRequest}
       />
 
       <div className="flex min-h-0 flex-1">
