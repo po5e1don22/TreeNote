@@ -65,6 +65,8 @@ import { errorMessage } from '../../lib/format';
 import { renderMarkdown, stripFrontmatter } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { registerFlusher } from '../../lib/saveFlush';
+import { toggleTaskAtLine } from '../../lib/tasks';
+import { findNoteByWikilink } from '../../lib/wikilinks';
 import type { NoteDocument } from '../../lib/types';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
@@ -607,21 +609,31 @@ export function NoteEditor({
   }, [refreshToken, applyDocument]);
 
   const openWikilink = useCallback(
-    (target: string) => {
-      const normalized = target.trim().toLowerCase();
-      const found =
-        noteIndex.find((note) => note.title.toLowerCase() === normalized) ??
-        noteIndex.find((note) => note.title.toLowerCase().includes(normalized));
-      if (!found) {
-        onToast(`Заметка «${target}» не найдена`);
+    async (target: string) => {
+      const found = findNoteByWikilink(noteIndex, target);
+      if (found) {
+        if (found.path !== path) {
+          onOpenNote(spaceId, found.path);
+        }
         return;
       }
-      if (found.path === path) {
+      const title = target.trim();
+      if (!title) {
         return;
       }
-      onOpenNote(spaceId, found.path);
+      try {
+        const created = await api.createNote(spaceId, title, null);
+        setNoteIndex((prev) => [
+          ...prev.filter((item) => item.path !== created.path),
+          { path: created.path, title: created.title },
+        ]);
+        onChanged();
+        onOpenNote(spaceId, created.path);
+      } catch (caught) {
+        onToast(errorMessage(caught));
+      }
     },
-    [noteIndex, path, spaceId, onOpenNote, onToast],
+    [noteIndex, path, spaceId, onOpenNote, onChanged, onToast],
   );
 
   const openExternalUrl = useCallback(
@@ -937,6 +949,18 @@ export function NoteEditor({
 
   const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
+    const checkbox = target.closest<HTMLInputElement>('.task-checkbox');
+    if (checkbox) {
+      event.preventDefault();
+      const line = Number(checkbox.dataset.taskLine ?? 0);
+      if (line > 0) {
+        const result = toggleTaskAtLine(contentRef.current, line);
+        if (result.changed) {
+          handleContentChange(result.text);
+        }
+      }
+      return;
+    }
     const tagEl = target.closest<HTMLElement>('.tag');
     if (tagEl) {
       const raw = (tagEl.textContent ?? '').replace(/^#/, '').trim();
@@ -951,7 +975,7 @@ export function NoteEditor({
       event.preventDefault();
       const name = wikilink.dataset.target ?? '';
       if (name) {
-        openWikilink(name);
+        void openWikilink(name);
       }
       return;
     }
@@ -993,6 +1017,11 @@ export function NoteEditor({
       button.textContent = original;
     }, 1500);
   };
+
+  const readingHtml = useMemo(
+    () => renderMarkdown(content, { linkTitles: noteIndex.map((note) => note.title) }),
+    [content, noteIndex],
+  );
 
   const handleTitleSubmit = (event: FormEvent) => {
     event.preventDefault();
@@ -1247,7 +1276,7 @@ export function NoteEditor({
               handleRef={editorHandleRef}
               ariaLabel="Текст заметки"
               linkTitles={noteIndex.filter((note) => note.path !== path).map((note) => note.title)}
-              onOpenWikilink={openWikilink}
+              onOpenWikilink={(target) => void openWikilink(target)}
               onOpenUrl={(url) => void openExternalUrl(url)}
               onPasteImage={handlePasteImage}
               onOpenTag={onOpenTag}
@@ -1269,7 +1298,7 @@ export function NoteEditor({
               />
               <div
                 // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
-                dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
+                dangerouslySetInnerHTML={{ __html: readingHtml }}
               />
             </div>
           )}

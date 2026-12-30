@@ -284,12 +284,32 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
     visit(note, 0, 0);
   }
 
-  // 3. Карточки не должны перекрывать друг друга: ручные позиции — препятствия,
-  //    автоматические карточки (и их поддеревья) сдвигаются, чтобы освободить место.
+  // 3. Карточки не должны перекрывать друг друга. Закреплённые карточки —
+  //    неподвижные препятствия. Незакреплённые карточки (включая перемещённые
+  //    вручную) при конфликте уступают место: сдвигается нижняя карточка вниз
+  //    вместе со своим поддеревом. Так разворачиваемая карточка остаётся на месте,
+  //    а не «уезжает» под соседа, и циклов/осцилляций нет.
   const manualPaths = new Set(
     visible.filter((note) => note.x !== null && note.y !== null).map((note) => note.path),
   );
+  const fixedPaths = new Set(visible.filter((note) => note.pinned).map((note) => note.path));
   const orderIndex = new Map(visible.map((note, index) => [note.path, index]));
+  const parentOf = new Map<string, string>();
+  for (const note of visible) {
+    for (const child of visibleChildren.get(note.path) ?? []) {
+      parentOf.set(child.path, note.path);
+    }
+  }
+  const isAncestor = (ancestor: string, path: string): boolean => {
+    let current = parentOf.get(path);
+    while (current) {
+      if (current === ancestor) {
+        return true;
+      }
+      current = parentOf.get(current);
+    }
+    return false;
+  };
   const rectOf = (path: string): LayoutRect | null => {
     const pos = positions.get(path);
     const size = sizes.get(path);
@@ -298,8 +318,8 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
     }
     return { x: pos.x, y: pos.y, width: size.width, height: size.height };
   };
-  const shiftAutoSubtree = (path: string, dy: number) => {
-    if (manualPaths.has(path)) {
+  const shiftSubtree = (path: string, dy: number) => {
+    if (fixedPaths.has(path)) {
       return;
     }
     const pos = positions.get(path);
@@ -308,7 +328,7 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
     }
     pos.y += dy;
     for (const child of visibleChildren.get(path) ?? []) {
-      shiftAutoSubtree(child.path, dy);
+      shiftSubtree(child.path, dy);
     }
   };
   const rectsOverlap = (a: LayoutRect, b: LayoutRect) =>
@@ -327,32 +347,48 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
         if (!rectB || !rectsOverlap(rectA, rectB)) {
           continue;
         }
-        const aManual = manualPaths.has(pathA);
-        const bManual = manualPaths.has(pathB);
-        if (aManual && bManual) {
+        const aFixed = fixedPaths.has(pathA);
+        const bFixed = fixedPaths.has(pathB);
+        if (aFixed && bFixed) {
           continue;
         }
-        let movePath = pathA;
-        let otherRect = rectB;
-        let autoRect = rectA;
-        if (aManual) {
+        let movePath: string;
+        let otherRect: LayoutRect;
+        let movingRect: LayoutRect;
+        if (aFixed) {
           movePath = pathB;
           otherRect = rectA;
-          autoRect = rectB;
-        } else if (!bManual) {
+          movingRect = rectB;
+        } else if (bFixed) {
+          movePath = pathA;
+          otherRect = rectB;
+          movingRect = rectA;
+        } else {
           const aBelow =
             rectA.y > rectB.y ||
             (rectA.y === rectB.y && (orderIndex.get(pathA) ?? 0) > (orderIndex.get(pathB) ?? 0));
-          if (!aBelow) {
+          if (aBelow) {
+            movePath = pathA;
+            otherRect = rectB;
+            movingRect = rectA;
+          } else {
             movePath = pathB;
             otherRect = rectA;
-            autoRect = rectB;
+            movingRect = rectB;
           }
         }
-        // Всегда сдвигаем автоматическую карточку вниз под препятствие: монотонное
-        // движение исключает осцилляцию между соседями сверху и снизу.
-        const dy = otherRect.y + otherRect.height + GAP_Y - autoRect.y;
-        shiftAutoSubtree(movePath, dy);
+        // Предка двигать вместе с потомком бессмысленно для пересечения с этим
+        // потомком — тогда двигаем сам потомок (если он не закреплён).
+        const otherPath = movePath === pathA ? pathB : pathA;
+        if (!fixedPaths.has(otherPath) && isAncestor(movePath, otherPath)) {
+          movePath = otherPath;
+          const swapped = otherRect;
+          otherRect = movingRect;
+          movingRect = swapped;
+        }
+        // Сдвигаем только вниз под препятствие: монотонное движение гарантирует сходимость.
+        const dy = otherRect.y + otherRect.height + GAP_Y - movingRect.y;
+        shiftSubtree(movePath, dy);
         moved = true;
         break;
       }

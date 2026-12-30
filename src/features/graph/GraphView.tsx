@@ -35,10 +35,13 @@ import { Modal, primaryButtonClass, secondaryButtonClass } from '../../component
 import { PromptDialog, type PromptRequest } from '../../components/PromptDialog';
 import { hydrateAttachmentImages, setAttachmentContext } from '../../lib/attachments';
 import { api } from '../../lib/api';
+import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { PALETTE, paletteColor, withAlpha } from '../../lib/palette';
+import { toggleTaskAtIndex } from '../../lib/tasks';
+import { findNoteByWikilink } from '../../lib/wikilinks';
 import type { GroupMeta, LinkInfo, NoteSummary } from '../../lib/types';
 import {
   fitGroupAroundRects,
@@ -57,58 +60,32 @@ import { layoutGraph, type LayoutRect } from './layout';
 import { findAdjacentCard, type NavigateDirection } from './navigation';
 
 const CARD_MARKDOWN_CACHE = new Map<string, string>();
+let cardMarkdownTitlesKey = '';
 
-/** Рендер Markdown для карточки графа с кэшированием (панорамирование не перерендеривает всё). */
-function renderCardMarkdown(source: string, interactive: boolean): string {
-  const key = `${interactive ? 'i' : 'c'}:${source}`;
-  const cached = CARD_MARKDOWN_CACHE.get(key);
+/**
+ * Рендер Markdown для карточки графа с кэшированием (панорамирование не перерендеривает всё).
+ * Кэш сбрасывается при изменении набора заголовков заметок, чтобы вовремя обновлять
+ * оформление несуществующих вики-ссылок.
+ */
+function renderCardMarkdown(
+  source: string,
+  linkTitles: readonly string[],
+  titlesKey: string,
+): string {
+  if (cardMarkdownTitlesKey !== titlesKey) {
+    CARD_MARKDOWN_CACHE.clear();
+    cardMarkdownTitlesKey = titlesKey;
+  }
+  const cached = CARD_MARKDOWN_CACHE.get(source);
   if (cached !== undefined) {
     return cached;
   }
-  let html = renderMarkdown(source);
-  if (interactive) {
-    html = html.replace(
-      /<input class="task-checkbox" type="checkbox" disabled/g,
-      '<input class="task-checkbox" type="checkbox"',
-    );
-  }
+  const html = renderMarkdown(source, { linkTitles });
   if (CARD_MARKDOWN_CACHE.size > 800) {
     CARD_MARKDOWN_CACHE.clear();
   }
-  CARD_MARKDOWN_CACHE.set(key, html);
+  CARD_MARKDOWN_CACHE.set(source, html);
   return html;
-}
-
-/** Переключает отмеченную задачу по её порядковому номеру в Markdown-тексте. */
-function toggleTaskAtIndex(content: string, index: number): { text: string; changed: boolean } {
-  const lines = content.split('\n');
-  let seen = 0;
-  let inFence = false;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) {
-      continue;
-    }
-    const match = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\])/.exec(line);
-    if (!match) {
-      continue;
-    }
-    if (seen === index) {
-      lines[i] = line.replace(
-        /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\])/,
-        (_m, prefix: string, _state: string, suffix: string) =>
-          `${prefix}${match[2] === ' ' ? 'x' : ' '}${suffix}`,
-      );
-      return { text: lines.join('\n'), changed: true };
-    }
-    seen += 1;
-  }
-  return { text: content, changed: false };
 }
 
 export interface GraphHandle {
@@ -381,6 +358,11 @@ export function GraphView({
 
   const layout = useMemo(() => layoutGraph(visibleNotes ?? []), [visibleNotes]);
   const layoutRef = useRef(layout);
+  const linkTitleList = useMemo(() => (notes ?? []).map((note) => note.title), [notes]);
+  const linkTitlesKey = useMemo(
+    () => [...new Set(linkTitleList.map((title) => title.toLowerCase()))].sort().join('\n'),
+    [linkTitleList],
+  );
 
   useEffect(() => {
     notesRef.current = notes ?? [];
@@ -550,7 +532,7 @@ export function GraphView({
     }
     const onWheel = (event: WheelEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target?.closest('[data-card-content]')) {
+      if (target?.closest('[data-card-content]') && !target.closest('.graph-card-compact')) {
         // Прокрутка содержимого развёрнутой карточки не должна менять масштаб полотна.
         return;
       }
@@ -1141,20 +1123,29 @@ export function GraphView({
       const target = event.target as HTMLElement;
       const checkbox = target.closest<HTMLInputElement>('.task-checkbox');
       if (checkbox) {
+        event.preventDefault();
         event.stopPropagation();
-        const doc = expandedDocs.get(note.path);
-        if (!doc) {
-          return;
-        }
-        const checkboxes = Array.from(
-          container.querySelectorAll<HTMLInputElement>('.task-checkbox'),
-        );
-        const index = checkboxes.indexOf(checkbox);
-        const result = toggleTaskAtIndex(doc.content, index);
-        if (!result.changed) {
-          return;
-        }
         try {
+          let doc = expandedDocs.get(note.path);
+          if (!doc) {
+            const fresh = await api.getNote(spaceId, note.path);
+            doc = { content: fresh.content, baseHash: fresh.baseHash };
+          }
+          const checkboxes = Array.from(
+            container.querySelectorAll<HTMLInputElement>('.task-checkbox'),
+          );
+          const index = checkboxes.indexOf(checkbox);
+          const result = toggleTaskAtIndex(doc.content, index);
+          if (!result.changed) {
+            return;
+          }
+          setExpandedDocs((prev) =>
+            new Map(prev).set(note.path, { content: result.text, baseHash: doc!.baseHash }),
+          );
+          const previewToggle = toggleTaskAtIndex(note.markdownPreview, index);
+          if (previewToggle.changed) {
+            patchNote(note.path, { markdownPreview: previewToggle.text });
+          }
           const saved = await api.saveNote(spaceId, note.path, result.text, doc.baseHash);
           setExpandedDocs((prev) =>
             new Map(prev).set(note.path, { content: result.text, baseHash: saved.baseHash }),
@@ -1162,23 +1153,51 @@ export function GraphView({
           onChanged();
         } catch (caught) {
           onToast(errorMessage(caught));
+          void load();
         }
         return;
       }
-      const wikilink = target.closest<HTMLElement>('.wikilink');
-      if (wikilink?.dataset.target) {
+      const copyButton = target.closest<HTMLElement>('[data-code-copy]');
+      if (copyButton) {
         event.preventDefault();
         event.stopPropagation();
-        const wanted = wikilink.dataset.target.trim().toLowerCase();
-        const found =
-          notesRef.current.find((item) => item.title.toLowerCase() === wanted) ??
-          notesRef.current.find((item) => item.title.toLowerCase().includes(wanted));
+        const code =
+          copyButton.closest('.code-block')?.querySelector('pre code')?.textContent ?? '';
+        void copyToClipboard(code).then((ok) => {
+          if (!ok) {
+            onToast('Не удалось скопировать код');
+            return;
+          }
+          const original = copyButton.textContent ?? '';
+          copyButton.textContent = 'Скопировано';
+          window.setTimeout(() => {
+            copyButton.textContent = original;
+          }, 1500);
+        });
+        return;
+      }
+      const wikilink = target.closest<HTMLElement>('.wikilink');
+      if (wikilink) {
+        const targetName = wikilink.dataset.target ?? '';
+        if (!targetName.trim()) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const found = findNoteByWikilink(notesRef.current, targetName);
         if (found) {
           if (found.path !== note.path) {
             openPath(found.path);
           }
-        } else {
-          onToast(`Заметка «${wikilink.dataset.target}» не найдена`);
+          return;
+        }
+        try {
+          const created = await api.createNote(spaceId, targetName.trim(), null);
+          onChanged();
+          await load();
+          openPath(created.path);
+        } catch (caught) {
+          onToast(errorMessage(caught));
         }
         return;
       }
@@ -1201,7 +1220,7 @@ export function GraphView({
         }
       }
     },
-    [expandedDocs, spaceId, onChanged, onToast, openPath],
+    [expandedDocs, spaceId, onChanged, onToast, openPath, load, patchNote],
   );
 
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
@@ -1209,9 +1228,17 @@ export function GraphView({
       return;
     }
     const target = event.target as HTMLElement;
-    if (target.closest('[data-card-content]')) {
-      event.stopPropagation();
-      return;
+    const inContent = target.closest('[data-card-content]');
+    if (inContent) {
+      const interactive = target.closest(
+        'input, button, a, .wikilink, .task-checkbox, summary, [data-code-copy], .tag',
+      );
+      // Содержимое развёрнутой карточки — для выделения/прокрутки, компактной —
+      // для перетаскивания, кроме интерактивных элементов (ссылки, чекбоксы).
+      if (note.expanded || interactive) {
+        event.stopPropagation();
+        return;
+      }
     }
     if (target.closest('[data-no-drag]')) {
       return;
@@ -1878,7 +1905,15 @@ export function GraphView({
         style={style}
         onPointerDown={(event) => onCardPointerDown(event, note)}
         onDoubleClick={(event) => {
-          if ((event.target as HTMLElement).closest('[data-no-drag], [data-card-content]')) {
+          const target = event.target as HTMLElement;
+          if (
+            target.closest(
+              '[data-no-drag], a, input, button, .wikilink, .task-checkbox, [data-code-copy], summary',
+            )
+          ) {
+            return;
+          }
+          if (note.expanded && target.closest('[data-card-content]')) {
             return;
           }
           openPath(path);
@@ -1976,7 +2011,8 @@ export function GraphView({
             dangerouslySetInnerHTML={{
               __html: renderCardMarkdown(
                 expandedDocs.get(path)?.content ?? 'Загрузка содержимого…',
-                true,
+                linkTitleList,
+                linkTitlesKey,
               ),
             }}
           />
@@ -1988,9 +2024,16 @@ export function GraphView({
                 hydrateAttachmentImages(element);
               }
             }}
+            onClick={(event) => void handleCardContentClick(event, note)}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.stopPropagation()}
             className="graph-card-content graph-card-compact md-rendered"
             dangerouslySetInnerHTML={{
-              __html: renderCardMarkdown(note.markdownPreview || note.excerpt, false),
+              __html: renderCardMarkdown(
+                note.markdownPreview || note.excerpt,
+                linkTitleList,
+                linkTitlesKey,
+              ),
             }}
           />
         ) : (

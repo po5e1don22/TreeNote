@@ -430,7 +430,7 @@
   justify-content: center;
   margin: 0;
   padding: 0;
-  cursor: default;
+  cursor: pointer;
 }
 .md-rendered li.task-item > .task-checkbox:checked {
   background: var(--accent);
@@ -692,6 +692,13 @@ html[data-colored-formatting='true'] .md-rendered :not(pre) > code {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+.md-rendered .wikilink-unresolved,
+.cm-wikilink-unresolved {
+  color: var(--muted);
+  opacity: 0.78;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, var(--muted) 65%, transparent);
 }
 .md-rendered .tag {
   color: var(--accent);
@@ -1218,8 +1225,15 @@ html[data-centered-content='false'] .cm-properties-host-inner {
 .graph-card-compact {
   overflow: hidden;
   padding-top: 2px;
-  pointer-events: none;
   user-select: none;
+}
+.graph-card-compact .wikilink,
+.graph-card-compact .task-checkbox,
+.graph-card-compact a,
+.graph-card-compact button,
+.graph-card-content pre,
+.graph-card-content code {
+  user-select: text;
 }
 .graph-card-content > :first-child {
   margin-top: 0;

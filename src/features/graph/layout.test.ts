@@ -259,6 +259,46 @@ describe('layoutGraph', () => {
     });
   });
 
+  it('keeps an expanded card in place and moves an unpinned manual sibling down', () => {
+    const layout = layoutGraph([
+      note('Root.md'),
+      note('First.md', { parent: 'Root.md', order: 0, expanded: true }),
+      // Сосед был перетащен вручную, но не закреплён: он уступает место развёрнутой карточке.
+      note('Second.md', { parent: 'Root.md', order: 1, x: COMPACT_WIDTH + GAP_X, y: 20 }),
+    ]);
+    const root = layout.cards.get('Root.md')!;
+    const first = layout.cards.get('First.md')!;
+    const second = layout.cards.get('Second.md')!;
+    expect(first.y).toBe(0);
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height + 26);
+    expect(root.x).toBe(0);
+    const cards = [...layout.cards.values()];
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        const a = cards[i]!;
+        const b = cards[j]!;
+        const overlap =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
+      }
+    }
+  });
+
+  it('keeps a pinned obstacle fixed and moves an overlapping automatic card', () => {
+    const layout = layoutGraph([
+      note('Root.md'),
+      note('First.md', { parent: 'Root.md', order: 0, expanded: true }),
+      note('Pinned.md', { x: COMPACT_WIDTH + GAP_X, y: 20, pinned: true }),
+    ]);
+    const first = layout.cards.get('First.md')!;
+    const pinned = layout.cards.get('Pinned.md')!;
+    expect([pinned.x, pinned.y]).toEqual([COMPACT_WIDTH + GAP_X, 20]);
+    expect(first.y).toBeGreaterThanOrEqual(pinned.y + pinned.height + 26);
+  });
+
   it('returns an empty layout for no notes', () => {
     const layout = layoutGraph([]);
     expect(layout.cards.size).toBe(0);

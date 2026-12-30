@@ -822,6 +822,64 @@ fn open_in_file_manager_blocking(path: &Path, create_dir: bool) -> Result<(), St
     Err("открытие проводника не поддерживается на этой платформе".to_string())
 }
 
+/// Открывает внешнюю ссылку в браузере пользователя.
+///
+/// На Linux сначала используется настроенная пользователем переменная `BROWSER`
+/// (например, скрипт выбора браузера с профилем), затем `xdg-open`. Это сохраняет
+/// привычный браузер и его профиль/учётную запись.
+fn open_external_url_blocking(url: &str) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
+        return Err("поддерживаются только http(s)- и mailto-ссылки".to_string());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(browser) = std::env::var("BROWSER") {
+            if !browser.trim().is_empty() {
+                match std::process::Command::new("sh")
+                    .arg("-c")
+                    .arg("exec $BROWSER \"$1\"")
+                    .arg("sh")
+                    .arg(url)
+                    .spawn()
+                {
+                    Ok(_) => return Ok(()),
+                    Err(_) => {
+                        // Если команда из BROWSER недоступна, пробуем системный xdg-open.
+                    }
+                }
+            }
+        }
+        std::process::Command::new("xdg-open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("не удалось открыть ссылку: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|e| format!("не удалось открыть ссылку: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("не удалось открыть ссылку: {e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("открытие ссылок не поддерживается на этой платформе".to_string())
+}
+
+#[tauri::command]
+async fn open_external_url(url: String) -> Result<(), String> {
+    run_blocking(move || open_external_url_blocking(&url).map_err(CoreError::InvalidInput)).await
+}
+
 #[tauri::command]
 async fn open_in_file_manager(path: String, create: Option<bool>) -> Result<(), String> {
     run_blocking(move || {
@@ -904,6 +962,7 @@ pub fn run() {
             list_backups,
             delete_backup,
             open_in_file_manager,
+            open_external_url,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

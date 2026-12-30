@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
   AppSettings,
@@ -149,6 +148,6 @@ export const api = {
   openInFileManager: (path: string, create = false) =>
     invoke<void>('open_in_file_manager', { path, create }),
 
-  /** Открывает внешнюю ссылку в системном браузере. */
-  openUrl: (url: string) => openExternalUrl(url),
+  /** Открывает внешнюю ссылку в браузере пользователя (с его профилем). */
+  openUrl: (url: string) => invoke<void>('open_external_url', { url }),
 };
