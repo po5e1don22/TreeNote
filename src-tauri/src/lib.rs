@@ -655,11 +655,33 @@ async fn list_tags(
 }
 
 #[tauri::command]
-async fn create_backup(state: State<'_, AppState>, path: String) -> Result<BackupInfo, String> {
-    with_backend(state, move |backend| {
-        backend.vault()?.create_backup(std::path::Path::new(&path))
+async fn create_backup(
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> Result<BackupInfo, String> {
+    with_backend(state, move |backend| match path {
+        Some(path) => backend.vault()?.create_backup(std::path::Path::new(&path)),
+        None => backend.vault()?.create_backup_default(),
     })
     .await
+}
+
+#[tauri::command]
+async fn get_backup_directory(state: State<'_, AppState>) -> Result<String, String> {
+    with_backend(state, |backend| {
+        Ok(backend.vault()?.backup_directory().display().to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn list_backups(state: State<'_, AppState>) -> Result<Vec<BackupEntry>, String> {
+    with_backend(state, |backend| backend.vault()?.list_backups()).await
+}
+
+#[tauri::command]
+async fn delete_backup(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    with_backend(state, move |backend| backend.vault()?.delete_backup(&path)).await
 }
 
 #[tauri::command]
@@ -742,6 +764,9 @@ pub fn run() {
             set_app_settings,
             create_backup,
             restore_backup,
+            get_backup_directory,
+            list_backups,
+            delete_backup,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

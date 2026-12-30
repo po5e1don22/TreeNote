@@ -240,6 +240,15 @@ impl Default for FilesSettings {
     }
 }
 
+/// Настройки резервного копирования (на хранилище).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSettings {
+    /// Папка для сохранения копий; `None` — папка по умолчанию рядом с хранилищем.
+    #[serde(default)]
+    pub directory: Option<String>,
+}
+
 /// Настройки хранилища целиком.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -250,6 +259,8 @@ pub struct VaultSettings {
     pub editor: EditorSettings,
     #[serde(default)]
     pub files: FilesSettings,
+    #[serde(default)]
+    pub backup: BackupSettings,
 }
 
 /// Настройки приложения (общие для всех хранилищ, хранятся в конфиге приложения).
@@ -520,4 +531,17 @@ pub struct RestoredBackup {
     pub spaces: Vec<String>,
     pub note_count: usize,
     pub file_count: usize,
+}
+
+/// Запись о существующей резервной копии в папке копий.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub note_count: Option<usize>,
+    pub file_count: Option<usize>,
+    pub vault_name: Option<String>,
 }

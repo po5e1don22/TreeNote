@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Archive,
   Check,
   CircleAlert,
   ExternalLink,
+  FolderOpen,
   Info,
   Keyboard,
   LoaderCircle,
@@ -13,7 +14,9 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
+import { open } from '@tauri-apps/plugin-dialog';
 
 import { Modal, secondaryButtonClass } from '../../components/Modal';
 import { api } from '../../lib/api';
@@ -26,6 +29,7 @@ import {
   THEME_PRESETS,
   type AppSettings,
   type AppearanceSettings,
+  type BackupEntry,
   type EditorSettings,
   type FilesSettings,
   type VaultSettings,
@@ -132,6 +136,16 @@ const chip = (active: boolean) =>
       ? 'border-accent bg-accent-soft text-ink'
       : 'border-line text-muted hover:border-accent/40 hover:text-ink'
   }`;
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} Б`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} КБ`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
 
 function Toggle({
   checked,
@@ -714,14 +728,82 @@ function HotkeysSection({ appWide }: { appWide: boolean }) {
 }
 
 function BackupSection({
+  settings,
+  onChange,
   onCreateBackup,
   onRestoreBackup,
 }: {
+  settings: VaultSettings;
+  onChange: (next: VaultSettings) => void;
   onCreateBackup: () => Promise<string>;
   onRestoreBackup: () => Promise<string>;
 }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [entries, setEntries] = useState<BackupEntry[]>([]);
+  const [directory, setDirectory] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+
+  const reload = useCallback(async () => {
+    try {
+      const [effectiveDir, list] = await Promise.all([api.getBackupDirectory(), api.listBackups()]);
+      setDirectory(effectiveDir);
+      setEntries(list);
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload, settings.backup.directory]);
+
+  const chooseDirectory = async () => {
+    try {
+      const selected = await open({
+        title: 'Папка для сохранения резервных копий',
+        directory: true,
+        multiple: false,
+      });
+      if (typeof selected === 'string') {
+        onChange({ ...settings, backup: { directory: selected } });
+      }
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  };
+
+  const openBackupDirectory = async () => {
+    try {
+      await api.openPath(directory);
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  };
+
+  const revealEntry = async (path: string) => {
+    try {
+      await api.revealPath(path);
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  };
+
+  const deleteEntry = async (path: string) => {
+    try {
+      await api.deleteBackup(path);
+      setConfirmDelete(null);
+      await reload();
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  };
+
   const run = async (action: () => Promise<string>) => {
     setState('busy');
     setMessage('');
@@ -729,11 +811,13 @@ function BackupSection({
       const result = await action();
       setMessage(result);
       setState('done');
+      await reload();
     } catch (caught) {
       setMessage(errorMessage(caught));
       setState('error');
     }
   };
+
   return (
     <>
       <SectionHeading
@@ -741,12 +825,48 @@ function BackupSection({
         description="Экспорт и восстановление хранилища в zip-архив с манифестом."
       />
       <div className="space-y-3">
-        <div className="rounded-xl border border-line bg-canvas/30 p-4 text-xs leading-relaxed text-muted">
-          В резервную копию входят все пространства с заметками и вложениями, настройки, раскладка
-          карточек и избранное. Корзина и пересобираемый индекс не включаются. Восстановление
-          создаёт новое хранилище в выбранной папке и проверяет архив перед распаковкой.
-        </div>
-        <div className="flex flex-wrap gap-2">
+        <SettingRow
+          title="Папка для сохранения копий"
+          description="Новые резервные копии сохраняются сюда; по умолчанию — рядом с хранилищем."
+        >
+          <div className="flex max-w-[360px] flex-col items-end gap-1.5">
+            <code
+              title={directory}
+              className="max-w-full truncate rounded-md border border-line bg-canvas/50 px-2 py-1 font-mono text-[11px] text-muted"
+            >
+              {directory || '…'}
+            </code>
+            <div className="flex flex-wrap justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => void chooseDirectory()}
+                className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
+              >
+                Изменить…
+              </button>
+              {settings.backup.directory && (
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...settings, backup: { directory: null } })}
+                  className="rounded-lg border border-line px-2.5 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
+                >
+                  По умолчанию
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void openBackupDirectory()}
+                title="Открыть папку копий в проводнике"
+                aria-label="Открыть папку копий в проводнике"
+                className="rounded-lg border border-line p-1.5 text-muted transition-colors hover:border-accent/50 hover:text-ink"
+              >
+                <FolderOpen size={14} aria-hidden />
+              </button>
+            </div>
+          </div>
+        </SettingRow>
+
+        <div className="flex flex-wrap gap-2 pt-1">
           <button
             type="button"
             disabled={state === 'busy'}
@@ -770,9 +890,74 @@ function BackupSection({
             {message}
           </p>
         )}
-        <p className="text-[11px] leading-relaxed text-muted/70">
-          Папка хранения, расписание и количество копий появятся в следующих обновлениях.
-        </p>
+
+        <div className="pt-2">
+          <h4 className="mb-1.5 text-[11px] font-medium tracking-[0.14em] text-muted uppercase">
+            Существующие копии <span className="font-mono">{entries.length}</span>
+          </h4>
+          {entries.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-line bg-canvas/30 px-3 py-4 text-xs text-muted">
+              В папке копий пока нет архивов. Нажмите «Создать резервную копию».
+            </p>
+          ) : (
+            <div className="divide-y divide-line/50 rounded-xl border border-line bg-canvas/30">
+              {entries.map((entry) => (
+                <div key={entry.path} className="flex items-center gap-3 px-3 py-2">
+                  <Archive size={14} className="shrink-0 text-muted" aria-hidden />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs text-ink" title={entry.path}>
+                      {entry.fileName}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-muted">
+                      {new Date(entry.modifiedAt).toLocaleString('ru-RU')} ·{' '}
+                      {formatBytes(entry.sizeBytes)}
+                      {entry.noteCount !== null ? ` · заметок: ${entry.noteCount}` : ''}
+                    </div>
+                  </div>
+                  {confirmDelete === entry.path ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void deleteEntry(entry.path)}
+                        className="rounded-md bg-red-500/90 px-2 py-1 text-[11px] text-white transition-colors hover:bg-red-500"
+                      >
+                        Удалить
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(null)}
+                        className="rounded-md border border-line px-2 py-1 text-[11px] text-muted hover:text-ink"
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void revealEntry(entry.path)}
+                        title="Показать в проводнике"
+                        aria-label={`Показать «${entry.fileName}» в проводнике`}
+                        className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                      >
+                        <FolderOpen size={14} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(entry.path)}
+                        title="Удалить копию"
+                        aria-label={`Удалить копию «${entry.fileName}»`}
+                        className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-red-300"
+                      >
+                        <Trash2 size={14} aria-hidden />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </>
   );
@@ -950,7 +1135,12 @@ export function SettingsDialog({
             ) : activeSection === 'hotkeys' ? (
               <HotkeysSection appWide />
             ) : activeSection === 'backup' ? (
-              <BackupSection onCreateBackup={onCreateBackup} onRestoreBackup={onRestoreBackup} />
+              <BackupSection
+                settings={settings}
+                onChange={onChange}
+                onCreateBackup={onCreateBackup}
+                onRestoreBackup={onRestoreBackup}
+              />
             ) : (
               <AboutSection />
             )}

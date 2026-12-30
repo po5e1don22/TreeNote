@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { open } from '@tauri-apps/plugin-dialog';
 
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
 import { Modal, primaryButtonClass } from '../../components/Modal';
@@ -72,12 +72,6 @@ function formatBytes(bytes: number): string {
     return `${(bytes / 1024).toFixed(1)} КБ`;
   }
   return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
-}
-
-function backupFileName(): string {
-  const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `treenote-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.zip`;
 }
 
 interface TabMenuState {
@@ -249,15 +243,7 @@ export function WorkspaceScreen({
 
   const createBackup = useCallback(async () => {
     await flushAllEditors();
-    const selected = await save({
-      title: 'Сохранить резервную копию',
-      defaultPath: backupFileName(),
-      filters: [{ name: 'Архив TreeNote', extensions: ['zip'] }],
-    });
-    if (!selected) {
-      return 'Сохранение копии отменено';
-    }
-    const info = await api.createBackup(selected);
+    const info = await api.createBackup();
     return `Копия сохранена: ${info.fileName} · ${formatBytes(info.sizeBytes)} · заметок: ${info.noteCount}`;
   }, []);
 
