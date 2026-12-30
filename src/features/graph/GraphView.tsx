@@ -93,6 +93,11 @@ function renderCardMarkdown(
   return html;
 }
 
+interface CardContentState {
+  scrollTop: number;
+  chunkCount: number;
+}
+
 interface GraphCardContentProps {
   note: NoteSummary;
   source: string;
@@ -100,6 +105,7 @@ interface GraphCardContentProps {
   linkTitles: readonly string[];
   linkTitlesKey: string;
   zoom: number;
+  contentStates: MutableRefObject<Map<string, CardContentState>>;
   onClick: (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => void;
 }
 
@@ -114,14 +120,18 @@ const GraphCardContent = memo(function GraphCardContent({
   linkTitles,
   linkTitlesKey,
   zoom,
+  contentStates,
   onClick,
 }: GraphCardContentProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
   const zoomRef = useRef(zoom);
-  const worldScrollRef = useRef(0);
+  const savedState = contentStates.current.get(note.path);
+  const worldScrollRef = useRef((savedState?.scrollTop ?? 0) / zoom);
   const adjustingScrollRef = useRef(false);
-  const [chunkCount, setChunkCount] = useState(1);
+  const [chunkCount, setChunkCount] = useState(() => Math.max(1, savedState?.chunkCount ?? 1));
+  const chunkCountRef = useRef(chunkCount);
+  chunkCountRef.current = chunkCount;
   const built = useMemo(
     () =>
       compact
@@ -198,6 +208,12 @@ const GraphCardContent = memo(function GraphCardContent({
     const element = event.currentTarget;
     if (!adjustingScrollRef.current) {
       worldScrollRef.current = element.scrollTop / zoomRef.current;
+      if (!compact) {
+        contentStates.current.set(note.path, {
+          scrollTop: element.scrollTop,
+          chunkCount: chunkCountRef.current,
+        });
+      }
     }
     if (compact || done) {
       return;
@@ -206,6 +222,18 @@ const GraphCardContent = memo(function GraphCardContent({
       loadMore();
     }
   };
+
+  useEffect(
+    () => () => {
+      if (!compact) {
+        contentStates.current.set(note.path, {
+          scrollTop: worldScrollRef.current * zoomRef.current,
+          chunkCount: chunkCountRef.current,
+        });
+      }
+    },
+    [compact, contentStates, note.path],
+  );
 
   return (
     <div
@@ -492,6 +520,7 @@ export function GraphView({
 
   const layout = useMemo(() => layoutGraph(visibleNotes ?? [], links), [visibleNotes, links]);
   const layoutRef = useRef(layout);
+  const contentStates = useRef(new Map<string, CardContentState>());
   const linkTitleList = useMemo(() => (notes ?? []).map((note) => note.title), [notes]);
   const linkTitlesKey = useMemo(
     () => [...new Set(linkTitleList.map((title) => title.toLowerCase()))].sort().join('\n'),
@@ -2200,6 +2229,7 @@ export function GraphView({
             linkTitles={linkTitleList}
             linkTitlesKey={linkTitlesKey}
             zoom={1}
+            contentStates={contentStates}
             onClick={onCardContentClick}
           />
         ) : note.markdownPreview || note.excerpt ? (
@@ -2210,6 +2240,7 @@ export function GraphView({
             linkTitles={linkTitleList}
             linkTitlesKey={linkTitlesKey}
             zoom={1}
+            contentStates={contentStates}
             onClick={onCardContentClick}
           />
         ) : (
