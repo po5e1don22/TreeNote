@@ -774,6 +774,17 @@ function buildDecorations(state: EditorState): DecorationSet {
               anyCursor = true;
             }
           }
+          const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(doc.line(first).text)?.[1] ?? '';
+          if (info.toLowerCase() === 'mermaid' && !anyCursor) {
+            // Как с блочными формулами: диаграмма рендерится, клик открывает исходник.
+            items.push(
+              Decoration.replace({
+                block: true,
+                widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
+              }).range(node.from, node.to),
+            );
+            return false;
+          }
           for (let n = first; n <= last; n += 1) {
             const classes = ['cm-codeblock'];
             if (n === first) {
@@ -791,7 +802,6 @@ function buildDecorations(state: EditorState): DecorationSet {
             // Как в Obsidian: строки-ограды остаются на месте (резервируют высоту),
             // но их текст скрыт, а в верхней строке показывается метка языка и копирование.
             const openLine = doc.line(first);
-            const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(openLine.text)?.[1] ?? '';
             const body: string[] = [];
             for (let n = first + 1; n < last; n += 1) {
               body.push(doc.line(n).text);
