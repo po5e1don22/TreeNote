@@ -249,6 +249,25 @@ function buildDecorations(state: EditorState): DecorationSet {
           if (!active && codeLines.has(doc.lineAt(node.from).number)) {
             addHide(node.from, node.to);
           }
+        } else if (name === 'Table') {
+          const first = doc.lineAt(node.from).number;
+          const last = doc.lineAt(node.to).number;
+          let anyCursor = false;
+          for (let n = first; n <= last; n += 1) {
+            codeLines.add(n);
+            if (cursorLines.has(n)) {
+              anyCursor = true;
+            }
+          }
+          if (!anyCursor) {
+            items.push(
+              Decoration.replace({
+                block: true,
+                widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
+              }).range(node.from, node.to),
+            );
+          }
+          return false;
         } else if (name === 'FencedCode') {
           const first = doc.lineAt(node.from).number;
           const last = doc.lineAt(node.to).number;
@@ -261,6 +280,9 @@ function buildDecorations(state: EditorState): DecorationSet {
           }
           if (anyCursor) {
             // Курсор внутри блока — показываем исходный Markdown для редактирования.
+            for (let n = first; n <= last; n += 1) {
+              codeLines.add(n);
+            }
             return false;
           }
           items.push(
