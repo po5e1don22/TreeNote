@@ -18,6 +18,8 @@ import {
   X,
 } from 'lucide-react';
 
+import { open, save } from '@tauri-apps/plugin-dialog';
+
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
 import { Modal, primaryButtonClass } from '../../components/Modal';
 import { PromptDialog, type PromptRequest } from '../../components/PromptDialog';
@@ -60,6 +62,22 @@ function noteTitleFromPath(path: string | null): string {
     return 'Заметка';
   }
   return path.replace(/\.md$/i, '');
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} Б`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} КБ`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}
+
+function backupFileName(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `treenote-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}.zip`;
 }
 
 interface TabMenuState {
@@ -228,6 +246,44 @@ export function WorkspaceScreen({
       ? `Удалено неиспользуемых вложений: ${removed}`
       : 'Неиспользуемых вложений нет';
   }, [bumpData]);
+
+  const createBackup = useCallback(async () => {
+    await flushAllEditors();
+    const selected = await save({
+      title: 'Сохранить резервную копию',
+      defaultPath: backupFileName(),
+      filters: [{ name: 'Архив TreeNote', extensions: ['zip'] }],
+    });
+    if (!selected) {
+      return 'Сохранение копии отменено';
+    }
+    const info = await api.createBackup(selected);
+    return `Копия сохранена: ${info.fileName} · ${formatBytes(info.sizeBytes)} · заметок: ${info.noteCount}`;
+  }, []);
+
+  const restoreBackup = useCallback(async () => {
+    const archive = await open({
+      title: 'Выбрать резервную копию',
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Архив TreeNote', extensions: ['zip'] }],
+    });
+    if (typeof archive !== 'string') {
+      return 'Восстановление отменено';
+    }
+    const targetDir = await open({
+      title: 'Куда восстановить хранилище?',
+      multiple: false,
+      directory: true,
+    });
+    if (typeof targetDir !== 'string') {
+      return 'Восстановление отменено';
+    }
+    await flushAllEditors();
+    const restored = await api.restoreBackup(archive, targetDir);
+    await onSwitchVault(restored.path);
+    return `Хранилище восстановлено: ${restored.path}`;
+  }, [onSwitchVault]);
 
   const handlePickSpaceIcon = async (space: SpaceInfo, icon: string | null) => {
     try {
@@ -730,6 +786,24 @@ export function WorkspaceScreen({
       hint: 'Ctrl+Shift+F',
       run: () => openWorkspaceSearch(''),
     });
+    list.push({
+      id: 'create-backup',
+      title: 'Создать резервную копию…',
+      run: () => {
+        void createBackup()
+          .then((message) => showToast(message))
+          .catch((caught: unknown) => showToast(errorMessage(caught)));
+      },
+    });
+    list.push({
+      id: 'restore-backup',
+      title: 'Восстановить из резервной копии…',
+      run: () => {
+        void restoreBackup()
+          .then((message) => showToast(message))
+          .catch((caught: unknown) => showToast(errorMessage(caught)));
+      },
+    });
     if (activeTab) {
       list.push(
         {
@@ -767,7 +841,16 @@ export function WorkspaceScreen({
     list.push({ id: 'trash', title: 'Открыть корзину', run: () => setTrashOpen(true) });
     list.push({ id: 'settings', title: 'Настройки оформления', run: () => setSettingsOpen(true) });
     return list;
-  }, [activeTab, activeSpace, openSpaceTab, closeTab, showToast, openWorkspaceSearch]);
+  }, [
+    activeTab,
+    activeSpace,
+    openSpaceTab,
+    closeTab,
+    showToast,
+    openWorkspaceSearch,
+    createBackup,
+    restoreBackup,
+  ]);
 
   const tabTitle = (tab: TabState) => {
     if (tab.kind === 'note') {
@@ -1327,6 +1410,8 @@ export function WorkspaceScreen({
           onChange={updateSettings}
           onAppSettingsChange={updateAppSettings}
           onCleanupAttachments={cleanupAttachments}
+          onCreateBackup={createBackup}
+          onRestoreBackup={restoreBackup}
           saveState={settingsSaveState}
           onClose={() => setSettingsOpen(false)}
         />

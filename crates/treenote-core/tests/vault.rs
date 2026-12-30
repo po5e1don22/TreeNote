@@ -1055,3 +1055,66 @@ fn search_finds_word_forms_titles_across_spaces_and_tags() {
     assert_eq!(scoped_tag.len(), 1);
     assert_eq!(scoped_tag[0].path, note_a.path);
 }
+
+#[test]
+fn backup_export_and_restore_round_trip_keeps_notes_attachments_and_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Работа").unwrap();
+    let note = vault.create_note(&space.id, "Заметка", None).unwrap();
+    vault
+        .save_note(
+            &space.id,
+            &note.path,
+            "---\ntags: [бэкап]\n---\n# Заметка\n\nТекст для копии. #тег\n",
+            None,
+        )
+        .unwrap();
+    let pasted = vault
+        .save_attachment_bytes(&space.id, "file.png", b"attachment-bytes")
+        .unwrap();
+    assert!(pasted.copied);
+    let mut settings = vault.settings();
+    settings.appearance.palette = "forest".into();
+    vault.set_settings(settings.clone()).unwrap();
+
+    let backup_dir = tempfile::tempdir().unwrap();
+    let archive = backup_dir.path().join("backup.zip");
+    let info = vault.create_backup(&archive).unwrap();
+    assert!(archive.is_file());
+    assert_eq!(info.note_count, 1);
+    assert_eq!(info.spaces, vec!["Работа".to_string()]);
+    assert!(info.size_bytes > 0);
+
+    let restore_parent = tempfile::tempdir().unwrap();
+    let restored = treenote_core::backup::restore_backup(&archive, restore_parent.path()).unwrap();
+    assert_eq!(
+        restored.name,
+        dir.path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    let restored_root = std::path::PathBuf::from(&restored.path);
+    assert!(restored_root.join("Работа/Заметка.md").is_file());
+    assert!(restored_root.join("Работа/attachments/file.png").is_file());
+    assert!(!restored_root.join(".treenote/index.db").exists());
+    assert!(restored_root.join(".treenote/settings.json").is_file());
+
+    let restored_vault = open_vault(&restored_root);
+    assert_eq!(restored_vault.settings(), settings);
+    let restored_space = restored_vault
+        .list_spaces()
+        .into_iter()
+        .find(|s| s.name == "Работа")
+        .unwrap();
+    let doc = restored_vault
+        .get_note(&restored_space.id, "Заметка.md")
+        .unwrap();
+    assert!(doc.content.contains("Текст для копии."));
+
+    // Повторное восстановление в ту же папку создаёт новую папку с суффиксом.
+    let second = treenote_core::backup::restore_backup(&archive, restore_parent.path()).unwrap();
+    assert_ne!(second.path, restored.path);
+}

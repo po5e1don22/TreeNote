@@ -42,6 +42,8 @@ interface SettingsDialogProps {
   onChange: (next: VaultSettings) => void;
   onAppSettingsChange: (next: AppSettings) => void;
   onCleanupAttachments: () => Promise<string>;
+  onCreateBackup: () => Promise<string>;
+  onRestoreBackup: () => Promise<string>;
   saveState: SettingsSaveState;
   onClose: () => void;
 }
@@ -711,19 +713,65 @@ function HotkeysSection({ appWide }: { appWide: boolean }) {
   );
 }
 
-function BackupSection() {
+function BackupSection({
+  onCreateBackup,
+  onRestoreBackup,
+}: {
+  onCreateBackup: () => Promise<string>;
+  onRestoreBackup: () => Promise<string>;
+}) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+  const run = async (action: () => Promise<string>) => {
+    setState('busy');
+    setMessage('');
+    try {
+      const result = await action();
+      setMessage(result);
+      setState('done');
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+    }
+  };
   return (
     <>
       <SectionHeading
         title="Резервные копии"
         description="Экспорт и восстановление хранилища в zip-архив с манифестом."
       />
-      <div className="rounded-xl border border-dashed border-line bg-canvas/30 p-5 text-center">
-        <Archive size={24} className="mx-auto text-muted/70" aria-hidden />
-        <p className="mt-3 text-sm font-medium text-ink">Скоро</p>
-        <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">
-          Резервное копирование и восстановление появятся в рамках следующей задачи (#40). Настройки
-          папки копий, расписания и хранения будут расположены здесь.
+      <div className="space-y-3">
+        <div className="rounded-xl border border-line bg-canvas/30 p-4 text-xs leading-relaxed text-muted">
+          В резервную копию входят все пространства с заметками и вложениями, настройки, раскладка
+          карточек и избранное. Корзина и пересобираемый индекс не включаются. Восстановление
+          создаёт новое хранилище в выбранной папке и проверяет архив перед распаковкой.
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={state === 'busy'}
+            onClick={() => void run(onCreateBackup)}
+            className="inline-flex items-center gap-2 rounded-lg bg-accent px-3.5 py-2 text-sm font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <Archive size={15} aria-hidden />
+            {state === 'busy' ? 'Подождите…' : 'Создать резервную копию'}
+          </button>
+          <button
+            type="button"
+            disabled={state === 'busy'}
+            onClick={() => void run(onRestoreBackup)}
+            className={secondaryButtonClass}
+          >
+            Восстановить из копии
+          </button>
+        </div>
+        {state !== 'idle' && state !== 'busy' && (
+          <p className={`text-xs ${state === 'error' ? 'text-red-400' : 'text-muted'}`}>
+            {message}
+          </p>
+        )}
+        <p className="text-[11px] leading-relaxed text-muted/70">
+          Папка хранения, расписание и количество копий появятся в следующих обновлениях.
         </p>
       </div>
     </>
@@ -790,6 +838,8 @@ export function SettingsDialog({
   onChange,
   onAppSettingsChange,
   onCleanupAttachments,
+  onCreateBackup,
+  onRestoreBackup,
   saveState,
   onClose,
 }: SettingsDialogProps) {
@@ -900,7 +950,7 @@ export function SettingsDialog({
             ) : activeSection === 'hotkeys' ? (
               <HotkeysSection appWide />
             ) : activeSection === 'backup' ? (
-              <BackupSection />
+              <BackupSection onCreateBackup={onCreateBackup} onRestoreBackup={onRestoreBackup} />
             ) : (
               <AboutSection />
             )}
