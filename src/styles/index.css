@@ -1212,6 +1212,9 @@ html[data-centered-content='false'] .cm-properties-host-inner {
 /* Содержимое карточек графа: форматированный предпросмотр и полный просмотр */
 .graph-card-content {
   flex: 1 1 auto;
+  /* Геометрическая точность: ширины глифов масштабируются линейно с font-size,
+     поэтому переносы строк не меняются при зуме. */
+  text-rendering: geometricPrecision;
   scrollbar-width: none;
   min-height: 0;
   padding: 4px 14px 12px;

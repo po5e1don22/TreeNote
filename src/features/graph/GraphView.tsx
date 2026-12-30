@@ -454,6 +454,7 @@ export function GraphView({
   const [groups, setGroups] = useState<GroupMeta[]>([]);
   const [links, setLinks] = useState<LinkInfo[]>([]);
   const [viewport, setViewport] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
+  const [layoutZoom, setLayoutZoom] = useState(1);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [focusBranchPath, setFocusBranchPath] = useState<string | null>(null);
@@ -556,9 +557,12 @@ export function GraphView({
     };
   }, [expandedKey, spaceId, refreshToken, revision]);
 
-  const applyViewport = useCallback((next: Viewport) => {
+  const applyViewport = useCallback((next: Viewport, options?: { transient?: boolean }) => {
     viewportRef.current = next;
     setViewport(next);
+    if (!options?.transient) {
+      setLayoutZoom(next.zoom);
+    }
   }, []);
 
   const applySelection = useCallback((next: Set<string>) => {
@@ -673,6 +677,7 @@ export function GraphView({
       return undefined;
     }
     let frame = 0;
+    let settleTimer = 0;
     let pendingFactor = 1;
     let pendingScreen = { x: 0, y: 0 };
     const flush = () => {
@@ -682,7 +687,9 @@ export function GraphView({
       }
       const factor = pendingFactor;
       pendingFactor = 1;
-      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, pendingScreen));
+      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, pendingScreen), {
+        transient: true,
+      });
     };
     const onWheel = (event: WheelEvent) => {
       const target = event.target as HTMLElement | null;
@@ -697,12 +704,22 @@ export function GraphView({
       if (!frame) {
         frame = requestAnimationFrame(flush);
       }
+      // Пока идёт жест зума, карточки масштабируются transform'ом без перекладки
+      // текста; после остановки фиксируем масштаб и перерисовываем текст чётко.
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        settleTimer = 0;
+        setLayoutZoom(viewportRef.current.zoom);
+      }, 120);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', onWheel);
       if (frame) {
         cancelAnimationFrame(frame);
+      }
+      if (settleTimer) {
+        window.clearTimeout(settleTimer);
       }
     };
   }, [applyViewport]);
@@ -2069,32 +2086,37 @@ export function GraphView({
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
     const pinned = note.pinned;
-    const lowDetail = zoom < 0.45;
+    const lowDetail = layoutZoom < 0.45;
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
     // чтобы содержимое подстраивалось под новые ширину и высоту.
     const customSize = note.width !== null || note.height !== null;
-    // Рендер в экранных координатах: текст чёткий на любом масштабе. Все длины
-    // внутри карточки масштабируются через --card-scale, поэтому переносы строк
-    // не меняются при зуме, а позиция прокрутки сохраняется в мировых единицах.
+    // Во время жеста зума карточка масштабируется transform'ом от последнего
+    // фиксированного масштаба (без перекладки и дрожания текста). После остановки
+    // layoutZoom догоняет зум и текст перерисовывается нативно и чётко.
+    const scale = zoom / layoutZoom;
     const style = {
       left: card.x * zoom + viewport.panX,
       top: card.y * zoom + viewport.panY,
-      width: card.width * zoom,
-      height: card.height * zoom,
-      fontSize: `${13.5 * zoom}px`,
-      borderWidth: `${zoom}px`,
-      borderRadius: `${12 * zoom}px`,
-      '--card-scale': String(zoom),
+      width: card.width * layoutZoom,
+      height: card.height * layoutZoom,
+      fontSize: `${13.5 * layoutZoom}px`,
+      borderWidth: `${layoutZoom}px`,
+      borderRadius: `${12 * layoutZoom}px`,
+      '--card-scale': String(layoutZoom),
       zIndex: isSelected ? 10 : 1,
     } as unknown as CSSProperties;
+    if (scale !== 1) {
+      style.transform = `scale(${scale})`;
+      style.transformOrigin = 'top left';
+    }
     if (color) {
       style.borderColor = color.hex;
       style.backgroundColor = withAlpha(color.hex, 0.08);
     }
     if (isSelected) {
-      style.boxShadow = `0 0 0 ${2 * zoom}px var(--accent), 0 ${10 * zoom}px ${24 * zoom}px rgb(0 0 0 / 0.28)`;
+      style.boxShadow = `0 0 0 ${2 * layoutZoom}px var(--accent), 0 ${10 * layoutZoom}px ${24 * layoutZoom}px rgb(0 0 0 / 0.28)`;
     } else if (color) {
-      style.boxShadow = `inset ${3 * zoom}px 0 0 ${color.hex}, 0 ${10 * zoom}px ${24 * zoom}px rgb(0 0 0 / 0.2)`;
+      style.boxShadow = `inset ${3 * layoutZoom}px 0 0 ${color.hex}, 0 ${10 * layoutZoom}px ${24 * layoutZoom}px rgb(0 0 0 / 0.2)`;
     }
     return (
       <div
@@ -2199,7 +2221,7 @@ export function GraphView({
             compact={false}
             linkTitles={linkTitleList}
             linkTitlesKey={linkTitlesKey}
-            zoom={zoom}
+            zoom={layoutZoom}
             onClick={onCardContentClick}
           />
         ) : note.markdownPreview || note.excerpt ? (
