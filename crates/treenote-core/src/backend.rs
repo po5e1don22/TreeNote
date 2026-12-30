@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::AppConfig;
 use crate::error::{CoreError, Result};
-use crate::model::{RecentVaultView, SyncReport, VaultInfo, VaultStatus};
+use crate::model::{AppSettings, RecentVaultView, SyncReport, VaultInfo, VaultStatus};
 use crate::util::now_ms;
 use crate::vault::Vault;
 
@@ -25,11 +25,13 @@ impl Backend {
             config,
             vault: None,
         };
-        if let Some(last) = backend.config.last_vault_path.clone() {
-            let path = PathBuf::from(&last);
-            if path.is_dir() {
-                if let Ok(vault) = Vault::open(&path) {
-                    backend.vault = Some(vault);
+        if backend.config.settings.open_last_vault {
+            if let Some(last) = backend.config.last_vault_path.clone() {
+                let path = PathBuf::from(&last);
+                if path.is_dir() {
+                    if let Ok(vault) = Vault::open(&path) {
+                        backend.vault = Some(vault);
+                    }
                 }
             }
         }
@@ -75,6 +77,19 @@ impl Backend {
         self.vault_mut()?.sync_from_disk()
     }
 
+    /// Общие настройки приложения.
+    pub fn app_settings(&self) -> AppSettings {
+        self.config.settings.clone().normalized()
+    }
+
+    /// Сохраняет общие настройки приложения (валидирует значения).
+    pub fn set_app_settings(&mut self, settings: AppSettings) -> Result<AppSettings> {
+        let normalized = settings.normalized();
+        self.config.settings = normalized.clone();
+        self.config.save(&self.config_dir)?;
+        Ok(normalized)
+    }
+
     pub fn vault(&self) -> Result<&Vault> {
         self.vault.as_ref().ok_or(CoreError::VaultNotOpen)
     }
@@ -110,6 +125,55 @@ mod tests {
         let status = restarted.status();
         assert_eq!(status.vault.unwrap().path, info.path);
         assert_eq!(status.recent.len(), 1);
+    }
+
+    #[test]
+    fn app_settings_are_validated_persisted_and_control_auto_open() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let vault_parent = tempfile::tempdir().unwrap();
+        let vault_path = vault_parent.path().join("Настройки");
+
+        let mut backend = Backend::new(config_dir.path().to_path_buf()).unwrap();
+        backend.open_vault(&vault_path).unwrap();
+        let defaults = backend.app_settings();
+        assert!(defaults.open_last_vault);
+        assert!(!defaults.use_global_appearance);
+        assert_eq!(defaults.global_palette, "primary");
+        assert_eq!(defaults.global_editor_font_size, 15.0);
+
+        let updated = backend
+            .set_app_settings(AppSettings {
+                open_last_vault: false,
+                use_global_appearance: true,
+                global_palette: "forest".into(),
+                global_heading_font: "serif".into(),
+                global_editor_font_size: 99.0,
+            })
+            .unwrap();
+        assert!(!updated.open_last_vault);
+        assert!(updated.use_global_appearance);
+        assert_eq!(updated.global_palette, "forest");
+        assert_eq!(updated.global_heading_font, "serif");
+        assert_eq!(updated.global_editor_font_size, 28.0);
+
+        // С выключенным автозапуском хранилище не открывается само.
+        drop(backend);
+        let mut restarted = Backend::new(config_dir.path().to_path_buf()).unwrap();
+        assert!(restarted.status().vault.is_none());
+        let loaded = restarted.app_settings();
+        assert!(loaded.use_global_appearance);
+        assert_eq!(loaded.global_palette, "forest");
+
+        // Включаем автозапуск обратно — последнее хранилище открывается.
+        restarted
+            .set_app_settings(AppSettings {
+                open_last_vault: true,
+                ..loaded
+            })
+            .unwrap();
+        drop(restarted);
+        let reopened = Backend::new(config_dir.path().to_path_buf()).unwrap();
+        assert!(reopened.status().vault.is_some());
     }
 
     #[test]

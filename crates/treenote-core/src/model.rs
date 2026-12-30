@@ -143,6 +143,8 @@ pub struct SpaceInfo {
 }
 
 /// Настройки оформления хранилища (`.treenote/settings.json`).
+pub const PALETTES: &[&str] = &["primary", "midnight", "forest", "plum"];
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppearanceSettings {
@@ -152,8 +154,6 @@ pub struct AppearanceSettings {
     pub editor_font_size: f64,
     #[serde(default = "default_true")]
     pub colored_formatting: bool,
-    #[serde(default = "default_code_block_style")]
-    pub code_block_style: String,
     #[serde(default = "default_heading_font")]
     pub heading_font: String,
     #[serde(default = "default_true")]
@@ -173,11 +173,17 @@ fn default_editor_font_size() -> f64 {
 fn default_true() -> bool {
     true
 }
-fn default_code_block_style() -> String {
-    "obsidian".to_string()
-}
 fn default_heading_font() -> String {
     "sans".to_string()
+}
+fn default_autosave_delay() -> u32 {
+    700
+}
+fn default_editor_mode() -> String {
+    "edit".to_string()
+}
+fn default_attachment_mode() -> String {
+    "ask".to_string()
 }
 
 impl Default for AppearanceSettings {
@@ -186,11 +192,50 @@ impl Default for AppearanceSettings {
             palette: default_palette(),
             editor_font_size: default_editor_font_size(),
             colored_formatting: true,
-            code_block_style: default_code_block_style(),
             heading_font: default_heading_font(),
             centered_content: true,
             sidebar_collapsed: false,
             properties_collapsed: false,
+        }
+    }
+}
+
+/// Настройки редактора (на хранилище).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct EditorSettings {
+    #[serde(default = "default_autosave_delay")]
+    pub autosave_delay_ms: u32,
+    /// `edit` или `read` — режим, в котором открывается заметка.
+    #[serde(default = "default_editor_mode")]
+    pub default_mode: String,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            autosave_delay_ms: default_autosave_delay(),
+            default_mode: default_editor_mode(),
+        }
+    }
+}
+
+/// Настройки файлов и вложений (на хранилище).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesSettings {
+    /// `ask` — спрашивать при вложении, `copy` — копировать, `link` — без копирования.
+    #[serde(default = "default_attachment_mode")]
+    pub attachment_mode: String,
+    #[serde(default = "default_true")]
+    pub deduplicate_attachments: bool,
+}
+
+impl Default for FilesSettings {
+    fn default() -> Self {
+        Self {
+            attachment_mode: default_attachment_mode(),
+            deduplicate_attachments: true,
         }
     }
 }
@@ -201,6 +246,56 @@ impl Default for AppearanceSettings {
 pub struct VaultSettings {
     #[serde(default)]
     pub appearance: AppearanceSettings,
+    #[serde(default)]
+    pub editor: EditorSettings,
+    #[serde(default)]
+    pub files: FilesSettings,
+}
+
+/// Настройки приложения (общие для всех хранилищ, хранятся в конфиге приложения).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    #[serde(default = "default_true")]
+    pub open_last_vault: bool,
+    /// Использовать палитру и шрифты из глобальных настроек во всех хранилищах.
+    #[serde(default)]
+    pub use_global_appearance: bool,
+    #[serde(default = "default_palette")]
+    pub global_palette: String,
+    #[serde(default = "default_heading_font")]
+    pub global_heading_font: String,
+    #[serde(default = "default_editor_font_size")]
+    pub global_editor_font_size: f64,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            open_last_vault: true,
+            use_global_appearance: false,
+            global_palette: default_palette(),
+            global_heading_font: default_heading_font(),
+            global_editor_font_size: default_editor_font_size(),
+        }
+    }
+}
+
+impl AppSettings {
+    /// Приводит значения к допустимым диапазонам.
+    pub fn normalized(mut self) -> Self {
+        if !PALETTES.contains(&self.global_palette.as_str()) {
+            self.global_palette = default_palette();
+        }
+        if !matches!(self.global_heading_font.as_str(), "sans" | "serif") {
+            self.global_heading_font = default_heading_font();
+        }
+        if !self.global_editor_font_size.is_finite() {
+            self.global_editor_font_size = default_editor_font_size();
+        }
+        self.global_editor_font_size = self.global_editor_font_size.clamp(13.0, 28.0);
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -30,7 +30,9 @@ import { flushAllEditors } from '../../lib/saveFlush';
 import { SPACE_ICONS } from '../../lib/spaceIconData';
 import { SpaceIcon } from '../../lib/spaceIcons';
 import {
+  DEFAULT_APP_SETTINGS,
   DEFAULT_SETTINGS,
+  type AppSettings,
   type FavoriteNoteInfo,
   type RecentVault,
   type SpaceInfo,
@@ -42,7 +44,7 @@ import { BranchView } from './BranchView';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { NoteEditor } from './NoteEditor';
 import { SearchDialog } from './SearchDialog';
-import { SettingsDialog } from './SettingsDialog';
+import { SettingsDialog, type SettingsSaveState } from './SettingsDialog';
 import { TrashDialog } from './TrashDialog';
 import { VaultSwitcher } from './VaultSwitcher';
 
@@ -66,6 +68,21 @@ interface TabMenuState {
   tabId: string;
 }
 
+function mergeAppearance(settings: VaultSettings, appSettings: AppSettings): VaultSettings {
+  if (!appSettings.useGlobalAppearance) {
+    return settings;
+  }
+  return {
+    ...settings,
+    appearance: {
+      ...settings.appearance,
+      palette: appSettings.globalPalette,
+      headingFont: appSettings.globalHeadingFont,
+      editorFontSize: appSettings.globalEditorFontSize,
+    },
+  };
+}
+
 interface WorkspaceScreenProps {
   vault: VaultInfo;
   recent: RecentVault[];
@@ -83,6 +100,8 @@ export function WorkspaceScreen({
   const [spaces, setSpaces] = useState<SpaceInfo[]>([]);
   const [favorites, setFavorites] = useState<FavoriteNoteInfo[]>([]);
   const [settings, setSettings] = useState<VaultSettings>(DEFAULT_SETTINGS);
+  const [appSettings, setAppSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
+  const [settingsSaveState, setSettingsSaveState] = useState<SettingsSaveState>('idle');
   const [tabs, setTabs] = useState<TabState[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
@@ -121,24 +140,94 @@ export function WorkspaceScreen({
     setDataVersion((version) => version + 1);
   }, []);
 
+  const effectiveSettings = useMemo(
+    () => mergeAppearance(settings, appSettings),
+    [settings, appSettings],
+  );
+
   useEffect(() => {
-    applyAppearance(settings);
-  }, [settings]);
+    applyAppearance(effectiveSettings);
+  }, [effectiveSettings]);
 
   const updateSettings = useCallback(
     (next: VaultSettings) => {
       setSettings(next);
-      applyAppearance(next);
-      void api
-        .setSettings(next)
-        .then((saved) => {
-          setSettings(saved);
-          applyAppearance(saved);
+      const syncGlobal =
+        appSettings.useGlobalAppearance &&
+        (next.appearance.palette !== appSettings.globalPalette ||
+          next.appearance.headingFont !== appSettings.globalHeadingFont ||
+          next.appearance.editorFontSize !== appSettings.globalEditorFontSize);
+      const nextApp = syncGlobal
+        ? {
+            ...appSettings,
+            globalPalette: next.appearance.palette,
+            globalHeadingFont: next.appearance.headingFont,
+            globalEditorFontSize: next.appearance.editorFontSize,
+          }
+        : appSettings;
+      if (syncGlobal) {
+        setAppSettings(nextApp);
+      }
+      applyAppearance(mergeAppearance(next, nextApp));
+      setSettingsSaveState('saving');
+      void Promise.all([
+        api.setSettings(next),
+        syncGlobal ? api.setAppSettings(nextApp) : Promise.resolve(nextApp),
+      ])
+        .then(([savedVault, savedApp]) => {
+          setSettings(savedVault);
+          setAppSettings(savedApp);
+          applyAppearance(mergeAppearance(savedVault, savedApp));
+          setSettingsSaveState('saved');
         })
-        .catch((caught: unknown) => showToast(errorMessage(caught)));
+        .catch((caught: unknown) => {
+          setSettingsSaveState('error');
+          showToast(errorMessage(caught));
+        });
     },
-    [showToast],
+    [appSettings, showToast],
   );
+
+  const updateAppSettings = useCallback(
+    (next: AppSettings) => {
+      let adjusted = next;
+      if (next.useGlobalAppearance && !appSettings.useGlobalAppearance) {
+        adjusted = {
+          ...next,
+          globalPalette: settings.appearance.palette,
+          globalHeadingFont: settings.appearance.headingFont,
+          globalEditorFontSize: settings.appearance.editorFontSize,
+        };
+      }
+      setAppSettings(adjusted);
+      applyAppearance(mergeAppearance(settings, adjusted));
+      setSettingsSaveState('saving');
+      void api
+        .setAppSettings(adjusted)
+        .then((saved) => {
+          setAppSettings(saved);
+          applyAppearance(mergeAppearance(settings, saved));
+          setSettingsSaveState('saved');
+        })
+        .catch((caught: unknown) => {
+          setSettingsSaveState('error');
+          showToast(errorMessage(caught));
+        });
+    },
+    [appSettings, settings, showToast],
+  );
+
+  const cleanupAttachments = useCallback(async () => {
+    const list = await api.listSpaces();
+    let removed = 0;
+    for (const space of list) {
+      removed += await api.cleanupUnusedAttachments(space.id);
+    }
+    bumpData();
+    return removed > 0
+      ? `Удалено неиспользуемых вложений: ${removed}`
+      : 'Неиспользуемых вложений нет';
+  }, [bumpData]);
 
   const handlePickSpaceIcon = async (space: SpaceInfo, icon: string | null) => {
     try {
@@ -320,11 +409,12 @@ export function WorkspaceScreen({
     let cancelled = false;
     (async () => {
       try {
-        const [spaceList, favList, rawUi, loadedSettings] = await Promise.all([
+        const [spaceList, favList, rawUi, loadedSettings, loadedAppSettings] = await Promise.all([
           api.listSpaces(),
           api.listFavorites(),
           api.getUiState(),
           api.getSettings(),
+          api.getAppSettings(),
         ]);
         if (cancelled) {
           return;
@@ -352,6 +442,8 @@ export function WorkspaceScreen({
         setSpaces(spaceList);
         setFavorites(favList);
         setSettings(loadedSettings);
+        setAppSettings(loadedAppSettings);
+        applyAppearance(mergeAppearance(loadedSettings, loadedAppSettings));
         tabsRef.current = state.tabs;
         activeTabIdRef.current = state.activeTabId;
         setTabs(state.tabs);
@@ -1094,15 +1186,19 @@ export function WorkspaceScreen({
                       }${activeSpace.name}`
                     : ''
                 }
-                propertiesCollapsed={settings.appearance.propertiesCollapsed}
+                propertiesCollapsed={effectiveSettings.appearance.propertiesCollapsed}
                 onTogglePropertiesCollapsed={() =>
                   updateSettings({
+                    ...settings,
                     appearance: {
                       ...settings.appearance,
                       propertiesCollapsed: !settings.appearance.propertiesCollapsed,
                     },
                   })
                 }
+                defaultMode={effectiveSettings.editor.defaultMode}
+                autosaveDelayMs={effectiveSettings.editor.autosaveDelayMs}
+                attachmentMode={effectiveSettings.files.attachmentMode}
               />
             )}
             {activeTab?.kind === 'branch' && activeTab.notePath && (
@@ -1113,6 +1209,7 @@ export function WorkspaceScreen({
                 rootPath={activeTab.notePath}
                 revision={dataVersion}
                 refreshToken={refreshToken}
+                autosaveDelayMs={effectiveSettings.editor.autosaveDelayMs}
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
                 onToast={showToast}
                 onChanged={bumpData}
@@ -1225,8 +1322,12 @@ export function WorkspaceScreen({
       {paletteOpen && <CommandPalette commands={commands} onClose={() => setPaletteOpen(false)} />}
       {settingsOpen && (
         <SettingsDialog
-          settings={settings}
+          settings={effectiveSettings}
+          appSettings={appSettings}
           onChange={updateSettings}
+          onAppSettingsChange={updateAppSettings}
+          onCleanupAttachments={cleanupAttachments}
+          saveState={settingsSaveState}
           onClose={() => setSettingsOpen(false)}
         />
       )}

@@ -39,12 +39,51 @@
   --ink: #e9e7e2;
   --muted: #8f95a3;
   --line: #252a36;
+  --accent: #d9a65a;
   --accent-soft: rgb(217 166 90 / 0.14);
+  --selection: rgb(217 166 90 / 0.34);
   --dot: rgb(255 255 255 / 0.075);
   --edge: #2f3644;
   --group-bg: rgb(255 255 255 / 0.025);
+  --link-external: #7fb0d9;
+  --fmt-strong: #e8a25e;
+  --fmt-em: #b9a3e3;
+  --fmt-code: #e59a54;
 }
-
+[data-theme='dark'][data-palette='forest'] {
+  --canvas: #16201b;
+  --panel: #1c2922;
+  --ink: #e4ece3;
+  --muted: #98ab9c;
+  --line: #2c3d33;
+  --accent: #8fbf7a;
+  --accent-soft: rgb(143 191 122 / 0.16);
+  --selection: rgb(143 191 122 / 0.32);
+  --dot: rgb(255 255 255 / 0.055);
+  --edge: #3a5042;
+  --group-bg: rgb(255 255 255 / 0.028);
+  --link-external: #7fc2b0;
+  --fmt-strong: #a8cf7c;
+  --fmt-em: #c2a8d8;
+  --fmt-code: #e5b86a;
+}
+[data-theme='dark'][data-palette='plum'] {
+  --canvas: #211a24;
+  --panel: #2a2130;
+  --ink: #efe6f2;
+  --muted: #b09db8;
+  --line: #3d3043;
+  --accent: #d59ac8;
+  --accent-soft: rgb(213 154 200 / 0.16);
+  --selection: rgb(213 154 200 / 0.32);
+  --dot: rgb(255 255 255 / 0.06);
+  --edge: #4e3d56;
+  --group-bg: rgb(255 255 255 / 0.03);
+  --link-external: #9db8e8;
+  --fmt-strong: #e8a25e;
+  --fmt-em: #c9a6e8;
+  --fmt-code: #e59a54;
+}
 [data-theme='light'] {
   --canvas: #f6f4ef;
   --panel: #ffffff;
@@ -62,7 +101,57 @@
   --fmt-em: #7a5bb5;
   --fmt-code: #a3571a;
 }
-
+[data-theme='light'][data-palette='midnight'] {
+  --canvas: #f2f5f9;
+  --panel: #ffffff;
+  --ink: #172033;
+  --muted: #5b677a;
+  --line: #d8e0ea;
+  --accent: #3f72b8;
+  --accent-soft: rgb(63 114 184 / 0.12);
+  --selection: rgb(63 114 184 / 0.28);
+  --dot: rgb(20 35 60 / 0.08);
+  --edge: #b9c6d8;
+  --group-bg: rgb(20 35 60 / 0.025);
+  --link-external: #2f6fa3;
+  --fmt-strong: #1f63b0;
+  --fmt-em: #7a5bb5;
+  --fmt-code: #1f63b0;
+}
+[data-theme='light'][data-palette='forest'] {
+  --canvas: #f3f6f1;
+  --panel: #ffffff;
+  --ink: #1b2620;
+  --muted: #5f7065;
+  --line: #d7e2d8;
+  --accent: #3f7d4e;
+  --accent-soft: rgb(63 125 78 / 0.12);
+  --selection: rgb(63 125 78 / 0.28);
+  --dot: rgb(20 40 25 / 0.08);
+  --edge: #b8cbbd;
+  --group-bg: rgb(20 40 25 / 0.025);
+  --link-external: #2c7a6b;
+  --fmt-strong: #2f7a48;
+  --fmt-em: #7a5bb5;
+  --fmt-code: #2c7a39;
+}
+[data-theme='light'][data-palette='plum'] {
+  --canvas: #f8f3f8;
+  --panel: #ffffff;
+  --ink: #2a1f2e;
+  --muted: #76687c;
+  --line: #e6d9e7;
+  --accent: #96558a;
+  --accent-soft: rgb(150 85 138 / 0.12);
+  --selection: rgb(150 85 138 / 0.28);
+  --dot: rgb(50 20 55 / 0.08);
+  --edge: #d2bfd5;
+  --group-bg: rgb(50 20 55 / 0.025);
+  --link-external: #3a70a8;
+  --fmt-strong: #9c4f8c;
+  --fmt-em: #7a5bb5;
+  --fmt-code: #96558a;
+}
 @layer base {
   html {
     font-size: 17px;
@@ -513,90 +602,43 @@ html[data-colored-formatting='true'] .md-rendered em {
 html[data-colored-formatting='true'] .md-rendered :not(pre) > code {
   color: var(--fmt-code);
 }
-/* Блоки кода: базовый стиль TreeNote, переключаемый на минималистичный Obsidian */
+/* Блоки кода: единый минималистичный стиль Obsidian */
 .md-rendered .code-block {
   position: relative;
   margin: 0.9em 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--group-bg);
-  overflow: hidden;
 }
 .md-rendered .code-block-header {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  background: rgb(255 255 255 / 0.02);
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
 }
 .md-rendered .code-block-lang {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--panel);
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
-  border: 0;
-  background: transparent;
-  padding: 0;
   cursor: pointer;
 }
 .md-rendered .code-block-lang:hover {
+  border-color: var(--accent);
   color: var(--ink);
 }
 .md-rendered .code-copy-btn {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 11px;
-  color: var(--muted);
-  background: transparent;
-  cursor: pointer;
-  transition:
-    color 0.15s,
-    border-color 0.15s;
-}
-.md-rendered .code-copy-btn:hover {
-  color: var(--ink);
-  border-color: var(--accent);
-}
-.md-rendered .code-block pre {
-  margin: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  padding: 12px 14px;
-}
-html[data-code-style='obsidian'] .md-rendered .code-block {
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  overflow: visible;
-}
-html[data-code-style='obsidian'] .md-rendered .code-block-header {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-html[data-code-style='obsidian'] .md-rendered .code-copy-btn {
   display: none;
 }
-html[data-code-style='obsidian'] .md-rendered .code-block-lang {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 2px 7px;
-  background: var(--panel);
-  font-size: 10px;
-}
-html[data-code-style='obsidian'] .md-rendered .code-block-lang:hover {
-  border-color: var(--accent);
-  color: var(--ink);
-}
-html[data-code-style='obsidian'] .md-rendered .code-block pre {
+.md-rendered .code-block pre {
   /* Сверху и снизу зарезервировано ровно по одной строке (под ограды ``` при редактировании),
      поэтому при постановке курсора блок не меняет высоту. */
   margin: 0;
@@ -604,6 +646,7 @@ html[data-code-style='obsidian'] .md-rendered .code-block pre {
   border-radius: 10px;
   background: var(--group-bg);
   padding: 1.38em 16px;
+  overflow-x: auto;
 }
 .md-rendered code {
   font-family: var(--font-mono);
@@ -891,10 +934,10 @@ html[data-centered-content='true'] .md-rendered {
   line-height: 1;
   user-select: none;
 }
-html[data-code-style='obsidian'] .cm-code-header {
+.cm-code-header {
   justify-content: flex-end;
 }
-html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
+.cm-code-header .code-copy-btn {
   display: none;
 }
 .cm-code-header .code-block-lang,

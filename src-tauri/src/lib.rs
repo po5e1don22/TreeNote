@@ -554,6 +554,19 @@ async fn set_settings(
 }
 
 #[tauri::command]
+async fn get_app_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    with_backend(state, |backend| Ok(backend.app_settings())).await
+}
+
+#[tauri::command]
+async fn set_app_settings(
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    with_backend(state, move |backend| backend.set_app_settings(settings)).await
+}
+
+#[tauri::command]
 async fn set_space_icon(
     state: State<'_, AppState>,
     space_id: String,
@@ -703,6 +716,8 @@ pub fn run() {
             get_settings,
             set_settings,
             set_space_icon,
+            get_app_settings,
+            set_app_settings,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

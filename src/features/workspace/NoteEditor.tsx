@@ -203,8 +203,6 @@ function highlightReadingSearch(container: HTMLElement | null, query: string): v
   }
 }
 
-const AUTOSAVE_DELAY_MS = 700;
-
 const TOOLBAR: Array<{
   action: FormatAction;
   title: string;
@@ -251,6 +249,9 @@ interface NoteEditorProps {
   spaceDir: string;
   propertiesCollapsed: boolean;
   onTogglePropertiesCollapsed: () => void;
+  defaultMode: 'edit' | 'read';
+  autosaveDelayMs: number;
+  attachmentMode: 'ask' | 'copy' | 'link';
 }
 
 /**
@@ -273,6 +274,9 @@ export function NoteEditor({
   spaceDir,
   propertiesCollapsed,
   onTogglePropertiesCollapsed,
+  defaultMode,
+  autosaveDelayMs,
+  attachmentMode,
 }: NoteEditorProps) {
   setAttachmentContext({ spaceDir, notePath: path });
   const [doc, setDoc] = useState<NoteDocument | null>(null);
@@ -280,7 +284,7 @@ export function NoteEditor({
   const [titleDraft, setTitleDraft] = useState('');
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [favorite, setFavorite] = useState(false);
-  const [mode, setMode] = useState<'edit' | 'read'>('edit');
+  const [mode, setMode] = useState<'edit' | 'read'>(defaultMode === 'read' ? 'read' : 'edit');
   const [backlinks, setBacklinks] = useState<Array<{ path: string; title: string }>>([]);
   const [noteIndex, setNoteIndex] = useState<Array<{ path: string; title: string }>>([]);
   const [showBacklinks, setShowBacklinks] = useState(false);
@@ -444,7 +448,7 @@ export function NoteEditor({
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
       void flushSave();
-    }, AUTOSAVE_DELAY_MS);
+    }, autosaveDelayMs);
   };
 
   const commitRename = async () => {
@@ -855,11 +859,22 @@ export function NoteEditor({
   const pickAttachment = async () => {
     try {
       const selected = await open({ multiple: false, directory: false, title: 'Выбрать вложение' });
-      if (typeof selected === 'string') {
-        setAttachmentChoice({
-          path: selected,
-          name: selected.split(/[\\/]/).pop() || 'файл',
-        });
+      if (typeof selected !== 'string') {
+        return;
+      }
+      const name = selected.split(/[\\/]/).pop() || 'файл';
+      if (attachmentMode === 'ask') {
+        setAttachmentChoice({ path: selected, name });
+        return;
+      }
+      try {
+        const info = await api.importAttachment(spaceId, selected, attachmentMode === 'copy');
+        editorHandleRef.current?.insertText(info.markdown);
+        if (info.deduplicated) {
+          onToast('Такой файл уже есть в attachments — использовано существующее вложение');
+        }
+      } catch (caught) {
+        onToast(errorMessage(caught));
       }
     } catch (caught) {
       onToast(errorMessage(caught));
