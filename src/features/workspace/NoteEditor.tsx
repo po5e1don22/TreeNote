@@ -449,6 +449,14 @@ export function NoteEditor({
     if (anchor) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
+      if (href.startsWith('#')) {
+        // Внутренние якоря (сноски): прокручиваем к цели внутри заметки.
+        const id = decodeURIComponent(href.slice(1));
+        const container = readingRef.current;
+        const targetEl = container?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
       if (/^(https?:|mailto:)/i.test(href)) {
         void openExternalUrl(href);
       }

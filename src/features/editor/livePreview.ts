@@ -68,7 +68,7 @@ class CalloutWidget extends WidgetType {
         return;
       }
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
     return wrapper;
@@ -117,7 +117,7 @@ class CodeBlockWidget extends WidgetType {
         return;
       }
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
     return wrapper;
@@ -178,20 +178,44 @@ class HrWidget extends WidgetType {
 }
 
 class FootnoteRefWidget extends WidgetType {
-  constructor(readonly id: string) {
+  constructor(
+    readonly id: string,
+    readonly kind: 'ref' | 'def' = 'ref',
+  ) {
     super();
   }
   eq(other: FootnoteRefWidget): boolean {
-    return other.id === this.id;
+    return other.id === this.id && other.kind === this.kind;
   }
-  toDOM(): HTMLElement {
+  toDOM(view: EditorView): HTMLElement {
     const sup = document.createElement('sup');
     sup.className = 'cm-footnote-ref';
     sup.textContent = this.id;
+    sup.title = this.kind === 'ref' ? 'Перейти к сноске' : 'Перейти к ссылке на сноску';
+    sup.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const escaped = this.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const doc = view.state.doc;
+      const defRe = new RegExp(`^\\[\\^${escaped}\\]:`);
+      const refRe = new RegExp(`\\[\\^${escaped}\\](?!:)`);
+      for (let n = 1; n <= doc.lines; n += 1) {
+        const line = doc.line(n);
+        const isDef = defRe.test(line.text);
+        const isTarget = this.kind === 'ref' ? isDef : !isDef && refRe.test(line.text);
+        if (isTarget) {
+          const pos =
+            this.kind === 'ref' ? line.from : line.from + Math.max(0, line.text.search(refRe));
+          view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+          view.focus();
+          break;
+        }
+      }
+    });
     return sup;
   }
   ignoreEvent(): boolean {
-    return true;
+    return false;
   }
 }
 
@@ -350,10 +374,11 @@ function buildDecorations(state: EditorState): DecorationSet {
             // Курсор внутри блока: остаёмся в оформленном блоке, видны ограды ``` и подсветка.
             for (let n = first; n <= last; n += 1) {
               codeLines.add(n);
-              addLine(
-                doc.line(n).from,
-                n === first || n === last ? 'cm-codeblock cm-codeblock-fence' : 'cm-codeblock',
-              );
+              const classes = ['cm-codeblock'];
+              if (n === first) classes.push('cm-codeblock-start', 'cm-codeblock-fence');
+              else if (n === last) classes.push('cm-codeblock-end', 'cm-codeblock-fence');
+              else classes.push('cm-codeblock-side');
+              addLine(doc.line(n).from, classes.join(' '));
             }
             return false;
           }
@@ -505,12 +530,12 @@ function buildDecorations(state: EditorState): DecorationSet {
       continue;
     }
 
-    // Комментарии %%...%%
+    // Комментарии %%...%% в редактировании видны (как в Obsidian), приглушённым цветом.
     for (const match of line.text.matchAll(/%%[^%\n]*%%/g)) {
       const start = match.index ?? 0;
       const end = start + match[0].length;
       if (!overlapsCode(start, end)) {
-        addHide(line.from + start, line.from + end);
+        addMark(line.from + start, line.from + end, 'cm-md-comment');
       }
     }
     // Определения сносок: [^id]: текст
@@ -520,7 +545,7 @@ function buildDecorations(state: EditorState): DecorationSet {
       const markerLength = fnDef[0].length;
       addHide(line.from, line.from + markerLength);
       items.push(
-        Decoration.widget({ widget: new FootnoteRefWidget(fnDef[1] ?? ''), side: -1 }).range(
+        Decoration.widget({ widget: new FootnoteRefWidget(fnDef[1] ?? '', 'def'), side: -1 }).range(
           line.from,
         ),
       );
