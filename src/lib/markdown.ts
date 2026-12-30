@@ -352,6 +352,10 @@ function renderMath(content: string, displayMode: boolean): string {
   }
 }
 
+export function renderMathHtml(content: string, displayMode = false): string {
+  return renderMath(content, displayMode);
+}
+
 function createRenderer(): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,

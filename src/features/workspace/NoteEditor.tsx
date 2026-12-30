@@ -126,6 +126,9 @@ export function NoteEditor({
   const spaceIdRef = useRef(spaceId);
   const editorHandleRef: MutableRefObject<MarkdownEditorHandle | null> = useRef(null);
   const readingRef = useRef<HTMLDivElement | null>(null);
+  const contentWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollRatioRef = useRef<number | null>(null);
+  const toggleModeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     pathRef.current = path;
@@ -345,7 +348,7 @@ export function NoteEditor({
         return;
       }
       event.preventDefault();
-      setMode((current) => (current === 'edit' ? 'read' : 'edit'));
+      toggleModeRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -428,6 +431,38 @@ export function NoteEditor({
     [onToast],
   );
 
+  const toggleMode = () => {
+    const scroller = contentWrapRef.current?.querySelector<HTMLElement>(
+      '.cm-scroller, .md-rendered',
+    );
+    if (scroller) {
+      const max = Math.max(1, scroller.scrollHeight - scroller.clientHeight);
+      scrollRatioRef.current = scroller.scrollTop / max;
+    }
+    setMode((current) => (current === 'edit' ? 'read' : 'edit'));
+  };
+  useEffect(() => {
+    toggleModeRef.current = toggleMode;
+  });
+
+  useEffect(() => {
+    const ratio = scrollRatioRef.current;
+    if (ratio === null) {
+      return undefined;
+    }
+    // Ждём отрисовку нового режима и восстанавливаем позицию прокрутки.
+    const timer = window.setTimeout(() => {
+      const scroller = contentWrapRef.current?.querySelector<HTMLElement>(
+        '.cm-scroller, .md-rendered',
+      );
+      if (scroller) {
+        scroller.scrollTop = ratio * Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      }
+      scrollRatioRef.current = null;
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [mode]);
+
   useEffect(() => {
     if (mode === 'read') {
       void renderMermaidDiagrams(readingRef.current);
@@ -449,6 +484,19 @@ export function NoteEditor({
     if (anchor) {
       event.preventDefault();
       const href = anchor.getAttribute('href') ?? '';
+      if (href.startsWith('#')) {
+        // Внутренние якоря (сноски): прокручиваем к цели внутри заметки.
+        const id = decodeURIComponent(href.slice(1));
+        const container = readingRef.current;
+        const targetEl = container?.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        if (targetEl) {
+          const highlightEl = targetEl.closest('li') ?? targetEl;
+          highlightEl.classList.add('footnote-flash');
+          window.setTimeout(() => highlightEl.classList.remove('footnote-flash'), 2200);
+        }
+        return;
+      }
       if (/^(https?:|mailto:)/i.test(href)) {
         void openExternalUrl(href);
       }
@@ -523,7 +571,7 @@ export function NoteEditor({
             type="button"
             title={mode === 'edit' ? 'Режим чтения (Ctrl+E)' : 'Редактирование (Ctrl+E)'}
             aria-label={mode === 'edit' ? 'Режим чтения' : 'Редактирование'}
-            onClick={() => setMode((current) => (current === 'edit' ? 'read' : 'edit'))}
+            onClick={toggleMode}
             className={`rounded-lg p-1.5 transition-colors hover:bg-line/50 ${
               mode === 'read' ? 'text-accent' : 'text-muted hover:text-ink'
             }`}
@@ -596,7 +644,7 @@ export function NoteEditor({
       )}
 
       <div className="flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1">
+        <div ref={contentWrapRef} className="min-w-0 flex-1">
           {mode === 'edit' ? (
             <MarkdownEditor
               value={content}

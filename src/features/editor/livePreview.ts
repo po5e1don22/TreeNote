@@ -1,8 +1,8 @@
-import { syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
-import { renderMarkdown } from '../../lib/markdown';
+import { renderMarkdown, renderMathHtml } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
@@ -68,7 +68,7 @@ class CalloutWidget extends WidgetType {
         return;
       }
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
     return wrapper;
@@ -117,7 +117,7 @@ class CodeBlockWidget extends WidgetType {
         return;
       }
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.pos }, scrollIntoView: true });
+      view.dispatch({ selection: { anchor: this.pos } });
       view.focus();
     });
     return wrapper;
@@ -125,6 +125,158 @@ class CodeBlockWidget extends WidgetType {
 
   ignoreEvent(): boolean {
     return true;
+  }
+}
+
+class BlockHtmlWidget extends WidgetType {
+  constructor(
+    readonly html: string,
+    readonly pos: number,
+  ) {
+    super();
+  }
+  eq(other: BlockHtmlWidget): boolean {
+    return other.html === this.html && other.pos === this.pos;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = this.html;
+    wrapper.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: this.pos } });
+      view.focus();
+    });
+    return wrapper;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+/** Шапка блока кода в Live Preview: метка языка и кнопка копирования в зарезервированной строке. */
+class CodeHeaderWidget extends WidgetType {
+  constructor(
+    readonly language: string,
+    readonly code: string,
+  ) {
+    super();
+  }
+  eq(other: CodeHeaderWidget): boolean {
+    return other.language === this.language && other.code === this.code;
+  }
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-code-header';
+    wrap.contentEditable = 'false';
+    const lang = document.createElement('button');
+    lang.type = 'button';
+    lang.className = 'code-block-lang';
+    lang.dataset.codeCopy = '';
+    lang.title = 'Копировать код';
+    lang.textContent = this.language || 'текст';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'code-copy-btn';
+    copy.dataset.codeCopy = '';
+    copy.textContent = 'Копировать';
+    const onClick = (event: MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const button = event.currentTarget as HTMLElement;
+      void copyToClipboard(this.code).then((ok) => {
+        if (!ok) return;
+        const original = button.textContent ?? '';
+        button.textContent = 'Скопировано';
+        window.setTimeout(() => {
+          button.textContent = original;
+        }, 1500);
+      });
+    };
+    lang.addEventListener('mousedown', onClick);
+    copy.addEventListener('mousedown', onClick);
+    wrap.append(lang, copy);
+    return wrap;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class InlineHtmlWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(other: InlineHtmlWidget): boolean {
+    return other.html === this.html;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement('span');
+    span.innerHTML = this.html;
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class HrWidget extends WidgetType {
+  eq(other: HrWidget): boolean {
+    return other instanceof HrWidget;
+  }
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-hr-widget';
+    wrapper.innerHTML = '<hr>';
+    return wrapper;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class FootnoteRefWidget extends WidgetType {
+  constructor(
+    readonly id: string,
+    readonly kind: 'ref' | 'def' = 'ref',
+  ) {
+    super();
+  }
+  eq(other: FootnoteRefWidget): boolean {
+    return other.id === this.id && other.kind === this.kind;
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const sup = document.createElement('sup');
+    sup.className = 'cm-footnote-ref';
+    sup.textContent = this.id;
+    sup.title = this.kind === 'ref' ? 'Перейти к сноске' : 'Перейти к ссылке на сноску';
+    sup.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const escaped = this.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const doc = view.state.doc;
+      const defRe = new RegExp(`^\\[\\^${escaped}\\]:`);
+      const refRe = new RegExp(`\\[\\^${escaped}\\](?!:)`);
+      for (let n = 1; n <= doc.lines; n += 1) {
+        const line = doc.line(n);
+        const isDef = defRe.test(line.text);
+        const isTarget = this.kind === 'ref' ? isDef : !isDef && refRe.test(line.text);
+        if (isTarget) {
+          const start =
+            this.kind === 'ref' ? line.from : line.from + Math.max(0, line.text.search(refRe));
+          const end =
+            this.kind === 'ref'
+              ? line.to
+              : start + Math.max(1, line.text.match(refRe)?.[0].length ?? 1);
+          view.dispatch({ selection: { anchor: start, head: end }, scrollIntoView: true });
+          view.focus();
+          break;
+        }
+      }
+    });
+    return sup;
+  }
+  ignoreEvent(): boolean {
+    return false;
   }
 }
 
@@ -200,8 +352,9 @@ function buildDecorations(state: EditorState): DecorationSet {
     }
   }
 
-  // Разметка по синтаксическому дереву Lezer.
-  const tree = syntaxTree(state);
+  // Разметка по синтаксическому дереву Lezer. ensureSyntaxTree гарантирует полное дерево
+  // (частичное дерево ломало отрисовку блоков во второй половине длинных заметок).
+  const tree = ensureSyntaxTree(state, doc.length, 500) ?? syntaxTree(state);
   for (const { from, to } of [{ from: 0, to: doc.length }]) {
     tree.iterate({
       from,
@@ -273,24 +426,42 @@ function buildDecorations(state: EditorState): DecorationSet {
           const last = doc.lineAt(node.to).number;
           let anyCursor = false;
           for (let n = first; n <= last; n += 1) {
+            codeLines.add(n);
             if (cursorLines.has(n)) {
               anyCursor = true;
-              break;
             }
           }
-          if (anyCursor) {
-            // Курсор внутри блока — показываем исходный Markdown для редактирования.
-            for (let n = first; n <= last; n += 1) {
-              codeLines.add(n);
+          for (let n = first; n <= last; n += 1) {
+            const classes = ['cm-codeblock'];
+            if (n === first) {
+              classes.push('cm-codeblock-start');
+              if (!anyCursor) classes.push('cm-codeblock-inactive');
+            } else if (n === last) {
+              classes.push('cm-codeblock-end');
+              if (!anyCursor) classes.push('cm-codeblock-inactive');
+            } else {
+              classes.push('cm-codeblock-side');
             }
-            return false;
+            addLine(doc.line(n).from, classes.join(' '));
           }
-          items.push(
-            Decoration.replace({
-              block: true,
-              widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
-            }).range(node.from, node.to),
-          );
+          if (!anyCursor && last > first) {
+            // Как в Obsidian: строки-ограды остаются на месте (резервируют высоту),
+            // но их текст скрыт, а в верхней строке показывается метка языка и копирование.
+            const openLine = doc.line(first);
+            const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(openLine.text)?.[1] ?? '';
+            const body: string[] = [];
+            for (let n = first + 1; n < last; n += 1) {
+              body.push(doc.line(n).text);
+            }
+            // Строки-ограды остаются на месте (та же высота), а их текст скрыт стилем
+            // .cm-codeblock-inactive; поверх первой строки — метка языка/копирование.
+            items.push(
+              Decoration.widget({
+                widget: new CodeHeaderWidget(info, body.join('\n')),
+                side: -1,
+              }).range(openLine.from),
+            );
+          }
           return false;
         } else if (name === 'CodeBlock') {
           const first = doc.lineAt(node.from).number;
@@ -342,7 +513,13 @@ function buildDecorations(state: EditorState): DecorationSet {
             addHide(node.from, end);
           }
         } else if (name === 'HorizontalRule') {
-          addLine(node.from, 'cm-hr');
+          if (lineActive(node.from)) {
+            addLine(node.from, 'cm-hr');
+          } else {
+            const line = doc.lineAt(node.from);
+            items.push(Decoration.replace({ widget: new HrWidget() }).range(line.from, line.to));
+          }
+          return false;
         } else if (name === 'ListMark') {
           items.push(mark('cm-listmark').range(node.from, node.to));
         } else if (name === 'TaskMarker') {
@@ -359,6 +536,62 @@ function buildDecorations(state: EditorState): DecorationSet {
         }
       },
     });
+  }
+
+  // Блочная математика $$ ... $$ (вне frontmatter и блоков кода).
+  for (let n = 1; n <= doc.lines; n += 1) {
+    if (frontmatterLines.has(n) || codeLines.has(n)) {
+      continue;
+    }
+    const lineText = doc.line(n).text;
+    const singleMath = /^\s*\$\$([^$]+)\$\$\s*$/.exec(lineText);
+    if (singleMath) {
+      codeLines.add(n);
+      if (!cursorLines.has(n)) {
+        const html = `<div class="md-rendered cm-live-widget"><div class="math-block">${renderMathHtml(singleMath[1] ?? '', true)}</div></div>`;
+        items.push(
+          Decoration.replace({
+            block: true,
+            widget: new BlockHtmlWidget(html, doc.line(n).from),
+          }).range(doc.line(n).from, doc.line(n).to),
+        );
+      }
+      continue;
+    }
+    if (lineText.trim() !== '$$') {
+      continue;
+    }
+    let close = 0;
+    for (let k = n + 1; k <= doc.lines; k += 1) {
+      if (doc.line(k).text.trim() === '$$') {
+        close = k;
+        break;
+      }
+    }
+    if (!close) {
+      continue;
+    }
+    let activeMath = false;
+    let body = '';
+    for (let k = n; k <= close; k += 1) {
+      codeLines.add(k);
+      if (cursorLines.has(k)) {
+        activeMath = true;
+      }
+      if (k > n && k < close) {
+        body += (body ? '\n' : '') + doc.line(k).text;
+      }
+    }
+    if (!activeMath) {
+      const html = `<div class="md-rendered cm-live-widget"><div class="math-block">${renderMathHtml(body, true)}</div></div>`;
+      items.push(
+        Decoration.replace({
+          block: true,
+          widget: new BlockHtmlWidget(html, doc.line(n).from),
+        }).range(doc.line(n).from, doc.line(close).to),
+      );
+    }
+    n = close;
   }
 
   // Расширения в духе Obsidian и обычные ссылки — по строкам вьюпорта.
@@ -384,6 +617,54 @@ function buildDecorations(state: EditorState): DecorationSet {
     }
     if (active) {
       continue;
+    }
+
+    // Комментарии %%...%% в редактировании видны (как в Obsidian), приглушённым цветом.
+    for (const match of line.text.matchAll(/%%[^%\n]*%%/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (!overlapsCode(start, end)) {
+        addMark(line.from + start, line.from + end, 'cm-md-comment');
+      }
+    }
+    // Определения сносок: [^id]: текст
+    const fnDef = /^\[\^([^\]\s]+)\]:\s*/.exec(line.text);
+    if (fnDef) {
+      addLine(line.from, 'cm-footnote-def');
+      const markerLength = fnDef[0].length;
+      addHide(line.from, line.from + markerLength);
+      items.push(
+        Decoration.widget({ widget: new FootnoteRefWidget(fnDef[1] ?? '', 'def'), side: -1 }).range(
+          line.from,
+        ),
+      );
+    }
+    // Ссылки на сноски [^id]
+    for (const match of line.text.matchAll(/\[\^([^\]\n]+)\]/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if ((fnDef && start === 0) || overlapsCode(start, end)) {
+        continue;
+      }
+      items.push(
+        Decoration.replace({ widget: new FootnoteRefWidget(match[1] ?? '') }).range(
+          line.from + start,
+          line.from + end,
+        ),
+      );
+    }
+    // Инлайн-формулы $...$
+    for (const match of line.text.matchAll(/\$([^$\n]+)\$/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (overlapsCode(start, end)) {
+        continue;
+      }
+      items.push(
+        Decoration.replace({
+          widget: new InlineHtmlWidget(renderMathHtml(match[1] ?? '', false)),
+        }).range(line.from + start, line.from + end),
+      );
     }
 
     for (const match of line.text.matchAll(/==([^=\n]+)==/g)) {
