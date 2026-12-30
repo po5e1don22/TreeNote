@@ -686,14 +686,25 @@ async fn delete_backup(state: State<'_, AppState>, path: String) -> Result<(), S
 
 #[tauri::command]
 async fn restore_backup(
+    state: State<'_, AppState>,
     archive_path: String,
-    target_dir: String,
+    target_dir: Option<String>,
 ) -> Result<RestoredBackup, String> {
-    run_blocking(move || {
-        treenote_core::backup::restore_backup(
-            std::path::Path::new(&archive_path),
-            std::path::Path::new(&target_dir),
-        )
+    with_backend(state, move |backend| {
+        let target = match target_dir {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => backend
+                .vault()?
+                .root()
+                .parent()
+                .ok_or_else(|| {
+                    CoreError::InvalidInput(
+                        "не удалось определить папку рядом с текущим хранилищем".into(),
+                    )
+                })?
+                .to_path_buf(),
+        };
+        treenote_core::backup::restore_backup(std::path::Path::new(&archive_path), &target)
     })
     .await
 }

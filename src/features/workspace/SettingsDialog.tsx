@@ -47,7 +47,7 @@ interface SettingsDialogProps {
   onAppSettingsChange: (next: AppSettings) => void;
   onCleanupAttachments: () => Promise<string>;
   onCreateBackup: () => Promise<string>;
-  onRestoreBackup: () => Promise<string>;
+  onRestoreBackup: (archivePath?: string) => Promise<string>;
   saveState: SettingsSaveState;
   onClose: () => void;
 }
@@ -736,13 +736,14 @@ function BackupSection({
   settings: VaultSettings;
   onChange: (next: VaultSettings) => void;
   onCreateBackup: () => Promise<string>;
-  onRestoreBackup: () => Promise<string>;
+  onRestoreBackup: (archivePath?: string) => Promise<string>;
 }) {
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>('idle');
   const [message, setMessage] = useState('');
   const [entries, setEntries] = useState<BackupEntry[]>([]);
   const [directory, setDirectory] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -801,6 +802,21 @@ function BackupSection({
     } catch (caught) {
       setMessage(errorMessage(caught));
       setState('error');
+    }
+  };
+
+  const rollbackEntry = async (path: string) => {
+    setState('busy');
+    setMessage('');
+    try {
+      const result = await onRestoreBackup(path);
+      setMessage(result);
+      setState('done');
+      setConfirmRestore(null);
+    } catch (caught) {
+      setMessage(errorMessage(caught));
+      setState('error');
+      setConfirmRestore(null);
     }
   };
 
@@ -876,14 +892,6 @@ function BackupSection({
             <Archive size={15} aria-hidden />
             {state === 'busy' ? 'Подождите…' : 'Создать резервную копию'}
           </button>
-          <button
-            type="button"
-            disabled={state === 'busy'}
-            onClick={() => void run(onRestoreBackup)}
-            className={secondaryButtonClass}
-          >
-            Восстановить из копии
-          </button>
         </div>
         {state !== 'idle' && state !== 'busy' && (
           <p className={`text-xs ${state === 'error' ? 'text-red-400' : 'text-muted'}`}>
@@ -931,8 +939,35 @@ function BackupSection({
                         Отмена
                       </button>
                     </div>
+                  ) : confirmRestore === entry.path ? (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={state === 'busy'}
+                        onClick={() => void rollbackEntry(entry.path)}
+                        className="rounded-md bg-accent px-2 py-1 text-[11px] font-medium text-canvas transition-opacity hover:opacity-90 disabled:opacity-50"
+                      >
+                        {state === 'busy' ? '…' : 'Откатиться'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestore(null)}
+                        className="rounded-md border border-line px-2 py-1 text-[11px] text-muted hover:text-ink"
+                      >
+                        Отмена
+                      </button>
+                    </div>
                   ) : (
                     <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRestore(entry.path)}
+                        title="Откатиться на эту копию: рядом с текущим будет создано восстановленное хранилище и открыто"
+                        className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 text-[11px] text-muted transition-colors hover:border-accent/60 hover:text-accent"
+                      >
+                        <RotateCcw size={12} aria-hidden />
+                        Откатиться
+                      </button>
                       <button
                         type="button"
                         onClick={() => void revealEntry(entry.path)}

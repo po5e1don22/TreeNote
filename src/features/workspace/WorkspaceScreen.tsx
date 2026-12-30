@@ -247,29 +247,28 @@ export function WorkspaceScreen({
     return `Копия сохранена: ${info.fileName} · ${formatBytes(info.sizeBytes)} · заметок: ${info.noteCount}`;
   }, []);
 
-  const restoreBackup = useCallback(async () => {
-    const archive = await open({
-      title: 'Выбрать резервную копию',
-      multiple: false,
-      directory: false,
-      filters: [{ name: 'Архив TreeNote', extensions: ['zip'] }],
-    });
-    if (typeof archive !== 'string') {
-      return 'Восстановление отменено';
-    }
-    const targetDir = await open({
-      title: 'Куда восстановить хранилище?',
-      multiple: false,
-      directory: true,
-    });
-    if (typeof targetDir !== 'string') {
-      return 'Восстановление отменено';
-    }
-    await flushAllEditors();
-    const restored = await api.restoreBackup(archive, targetDir);
-    await onSwitchVault(restored.path);
-    return `Хранилище восстановлено: ${restored.path}`;
-  }, [onSwitchVault]);
+  const restoreBackup = useCallback(
+    async (archivePath?: string) => {
+      let archive = archivePath;
+      if (!archive) {
+        const selected = await open({
+          title: 'Выбрать резервную копию',
+          multiple: false,
+          directory: false,
+          filters: [{ name: 'Архив TreeNote', extensions: ['zip'] }],
+        });
+        if (typeof selected !== 'string') {
+          return 'Восстановление отменено';
+        }
+        archive = selected;
+      }
+      await flushAllEditors();
+      const restored = await api.restoreBackup(archive, null);
+      await onSwitchVault(restored.path);
+      return `Хранилище восстановлено: ${restored.path}`;
+    },
+    [onSwitchVault],
+  );
 
   const handlePickSpaceIcon = async (space: SpaceInfo, icon: string | null) => {
     try {

@@ -139,7 +139,7 @@ export const api = {
   getBackupDirectory: () => invoke<string>('get_backup_directory'),
   listBackups: () => invoke<BackupEntry[]>('list_backups'),
   deleteBackup: (path: string) => invoke<void>('delete_backup', { path }),
-  restoreBackup: (archivePath: string, targetDir: string) =>
+  restoreBackup: (archivePath: string, targetDir: string | null = null) =>
     invoke<RestoredBackup>('restore_backup', { archivePath, targetDir }),
   openPath: (path: string) => openLocalPath(path),
   revealPath: (path: string) => revealItemInDir(path),
