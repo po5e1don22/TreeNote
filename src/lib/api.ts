@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
+  AttachmentInfo,
   CardPosition,
   DeleteResult,
   FavoriteNoteInfo,
@@ -108,6 +109,13 @@ export const api = {
 
   getUiState: () => invoke<UiState>('get_ui_state'),
   setUiState: (ui: UiState) => invoke<UiState>('set_ui_state', { ui }),
+
+  importAttachment: (spaceId: string, sourcePath: string, copy: boolean) =>
+    invoke<AttachmentInfo>('import_attachment', { spaceId, sourcePath, copy }),
+  saveAttachmentBytes: (spaceId: string, fileName: string, bytes: number[]) =>
+    invoke<AttachmentInfo>('save_attachment_bytes', { spaceId, fileName, bytes }),
+  cleanupUnusedAttachments: (spaceId: string) =>
+    invoke<number>('cleanup_unused_attachments', { spaceId }),
 
   /** Открывает внешнюю ссылку в системном браузере. */
   openUrl: (url: string) => openExternalUrl(url),

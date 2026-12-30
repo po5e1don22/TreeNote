@@ -916,3 +916,152 @@ html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
   color: var(--ink);
   border-color: var(--accent);
 }
+
+/* Панель свойств заметки (frontmatter) */
+.property-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  padding: 1px 9px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.property-pill-accent {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.cm-frontmatter-hidden {
+  display: none;
+}
+
+/* Интерактивная таблица в Live Preview */
+.cm-table-editor {
+  position: relative;
+  padding: 6px 0 2px;
+}
+.cm-table-editor table {
+  border-collapse: collapse;
+  width: calc(100% - 34px);
+  margin: 0;
+  font-size: 0.92em;
+}
+.cm-table-editor th,
+.cm-table-editor td {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 56px;
+  outline: none;
+}
+.cm-table-editor th {
+  background: var(--group-bg);
+  font-weight: 600;
+}
+.cm-table-editor th:focus,
+.cm-table-editor td:focus {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.cm-table-editor .table-add-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - 34px);
+  height: 22px;
+  margin-top: -1px;
+  border: 1px dashed var(--line);
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cm-table-editor .table-add-row:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.cm-table-editor .table-add-col {
+  position: absolute;
+  top: 6px;
+  right: 0;
+  width: 26px;
+  height: 30px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.cm-table-editor .table-add-col:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Вложения и изображения */
+.md-embed {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+  vertical-align: middle;
+}
+.md-embed-missing {
+  display: inline-block;
+  min-width: 140px;
+  min-height: 40px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  background: var(--group-bg);
+  opacity: 0.7;
+}
+.cm-embed-widget {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+/* Вложенные цитаты в Live Preview: несколько полос, как в режиме чтения */
+.cm-blockquote-depth-2 {
+  padding-left: 32px !important;
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 2px 100%;
+  background-position: 16px 0;
+  background-repeat: no-repeat;
+}
+.cm-blockquote-depth-3 {
+  padding-left: 48px !important;
+  background-image:
+    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent));
+  background-size:
+    2px 100%,
+    2px 100%;
+  background-position:
+    16px 0,
+    32px 0;
+  background-repeat: no-repeat;
+}
+.cm-blockquote-depth-4 {
+  padding-left: 64px !important;
+  background-image:
+    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent)),
+    linear-gradient(var(--accent), var(--accent));
+  background-size:
+    2px 100%,
+    2px 100%,
+    2px 100%;
+  background-position:
+    16px 0,
+    32px 0,
+    48px 0;
+  background-repeat: no-repeat;
+}

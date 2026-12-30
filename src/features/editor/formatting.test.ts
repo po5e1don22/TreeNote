@@ -48,6 +48,32 @@ describe('applyFormatToText', () => {
   });
 });
 
+describe('new markdown toolbar actions', () => {
+  it('wraps highlight, links, wikilinks and formulas', () => {
+    const text = 'слово';
+    expect(applyFormatToText(text, 0, text.length, 'highlight').text).toBe('==слово==');
+    expect(applyFormatToText(text, 0, text.length, 'math-inline').text).toBe('$слово$');
+    const link = applyFormatToText(text, 0, text.length, 'link');
+    expect(link.text).toBe('[слово](url)');
+    expect(link.text.slice(link.from, link.to)).toBe('url');
+    const wiki = applyFormatToText(text, 0, text.length, 'wikilink');
+    expect(wiki.text).toBe('[[слово]]');
+  });
+
+  it('inserts callout, table, divider, mermaid and footnote', () => {
+    expect(applyFormatToText('', 0, 0, 'callout').text).toBe('> [!note] Заголовок\n> Текст');
+    expect(applyFormatToText('', 0, 0, 'table').text).toBe(
+      '| Столбец 1 | Столбец 2 |\n| --- | --- |\n|  |  |',
+    );
+    expect(applyFormatToText('', 0, 0, 'divider').text).toBe('---');
+    expect(applyFormatToText('', 0, 0, 'math-block').text).toBe('$$\n\n$$');
+    expect(applyFormatToText('', 0, 0, 'mermaid').text).toContain('```mermaid\ngraph TD');
+    const note = applyFormatToText('Текст', 5, 5, 'footnote');
+    expect(note.text).toContain('Текст[^1]');
+    expect(note.text).toContain('[^1]: ');
+  });
+});
+
 describe('matchFormatShortcut', () => {
   const base = { ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
   it('maps formatting shortcuts by physical key code', () => {

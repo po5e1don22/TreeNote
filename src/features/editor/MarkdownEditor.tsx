@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import {
   autocompletion,
   closeBrackets,
@@ -30,11 +30,22 @@ import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view
 import { GFM } from '@lezer/markdown';
 
 import { applyFormatToText, matchFormatShortcut, type FormatAction } from './formatting';
+import { parseFrontmatter } from '../../lib/frontmatter';
 import { livePreview } from './livePreview';
 import { extractWikilinkQuery, filterWikilinkTitles } from './wikilinkCompletion';
 
+export interface LineAnchor {
+  /** Номер строки документа (1-based). */
+  line: number;
+  /** Смещение верхней границы строки относительно верха области прокрутки (px). */
+  offset: number;
+}
+
 export interface MarkdownEditorHandle {
   applyFormat: (action: FormatAction) => void;
+  insertText: (text: string) => void;
+  captureScrollAnchor: () => LineAnchor | null;
+  scrollToAnchor: (anchor: LineAnchor) => void;
   focus: () => void;
 }
 
@@ -49,6 +60,8 @@ interface MarkdownEditorProps {
   onOpenWikilink?: (target: string) => void;
   /** Ctrl/Cmd+клик по обычной ссылке в Live Preview. */
   onOpenUrl?: (url: string) => void;
+  /** Вставка изображения из буфера обмена. */
+  onPasteImage?: (file: File) => void;
 }
 
 /** Источник автодополнения: после `[[` подсказывает заголовки заметок пространства. */
@@ -175,12 +188,14 @@ export function MarkdownEditor({
   linkTitles,
   onOpenWikilink,
   onOpenUrl,
+  onPasteImage,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onOpenWikilinkRef = useRef(onOpenWikilink);
   const onOpenUrlRef = useRef(onOpenUrl);
+  const onPasteImageRef = useRef(onPasteImage);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
 
@@ -194,16 +209,26 @@ export function MarkdownEditor({
   }, [onOpenWikilink, onOpenUrl]);
 
   useEffect(() => {
+    onPasteImageRef.current = onPasteImage;
+  }, [onPasteImage]);
+
+  useEffect(() => {
     titlesRef.current = linkTitles ?? [];
   }, [linkTitles]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) {
       return undefined;
     }
+    const initialDoc = initialValueRef.current;
+    const frontmatter = parseFrontmatter(initialDoc);
+    const bodyStart = frontmatter.present
+      ? initialDoc.indexOf('\n', frontmatter.end) + 1 || initialDoc.length
+      : 0;
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: initialDoc,
+      selection: bodyStart > 0 ? { anchor: bodyStart } : undefined,
       extensions: [
         history(),
         drawSelection(),
@@ -257,6 +282,33 @@ export function MarkdownEditor({
               if (event.isComposing) {
                 return false;
               }
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                const selection = view.state.selection.main;
+                const firstLine = view.state.doc.line(1);
+                const docText = view.state.doc.toString();
+                if (
+                  selection.empty &&
+                  view.state.doc.lineAt(selection.head).number === 1 &&
+                  firstLine.text.trim() === '---' &&
+                  !parseFrontmatter(docText).present
+                ) {
+                  // Как в Obsidian: «---» + Enter в самом начале создаёт блок свойств.
+                  event.preventDefault();
+                  const rest = docText.slice(firstLine.to).replace(/^\r?\n/, '');
+                  const next = rest ? `---\n---\n\n${rest}` : '---\n---\n';
+                  view.dispatch({
+                    changes: { from: 0, to: view.state.doc.length, insert: next },
+                    selection: { anchor: rest ? 9 : 8 },
+                  });
+                  return true;
+                }
+              }
               const action = matchFormatShortcut(event);
               if (action) {
                 event.preventDefault();
@@ -275,6 +327,25 @@ export function MarkdownEditor({
             },
           }),
         ),
+        EditorView.domEventHandlers({
+          paste(event) {
+            const items = event.clipboardData?.items;
+            if (!items) {
+              return false;
+            }
+            for (const item of Array.from(items)) {
+              if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) {
+                  event.preventDefault();
+                  onPasteImageRef.current?.(file);
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
@@ -292,6 +363,50 @@ export function MarkdownEditor({
           if (viewRef.current) {
             applyFormatAction(viewRef.current, action);
           }
+        },
+        insertText: (text) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          const { from, to } = view.state.selection.main;
+          view.dispatch({
+            changes: { from, to, insert: text },
+            selection: { anchor: from + text.length },
+            scrollIntoView: true,
+          });
+          view.focus();
+        },
+        captureScrollAnchor: () => {
+          const view = viewRef.current;
+          if (!view) {
+            return null;
+          }
+          const scroller = view.scrollDOM;
+          const rect = scroller.getBoundingClientRect();
+          const pos =
+            view.posAtCoords({ x: rect.left + 40, y: rect.top + 4 }) ??
+            view.posAtCoords({ x: rect.left + 40, y: rect.top + 20 });
+          if (pos === null) {
+            return null;
+          }
+          const line = view.state.doc.lineAt(pos).number;
+          const block = view.lineBlockAt(pos);
+          const screenTop = view.documentTop + block.top;
+          return { line, offset: screenTop - rect.top };
+        },
+        scrollToAnchor: (anchor) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          const lineNumber = Math.max(1, Math.min(anchor.line, view.state.doc.lines));
+          const pos = view.state.doc.line(lineNumber).from;
+          const scroller = view.scrollDOM;
+          const rect = scroller.getBoundingClientRect();
+          const block = view.lineBlockAt(pos);
+          const screenTop = view.documentTop + block.top;
+          scroller.scrollTop += screenTop - (rect.top + anchor.offset);
         },
         focus: () => viewRef.current?.focus(),
       };
@@ -315,7 +430,10 @@ export function MarkdownEditor({
     if (value === current) {
       return;
     }
+    const scrollTop = view.scrollDOM.scrollTop;
     view.dispatch({ changes: { from: 0, to: current.length, insert: value } });
+    // Внешнее изменение (например, правка свойств) не должно уводить заметку в начало.
+    view.scrollDOM.scrollTop = scrollTop;
   }, [value]);
 
   return <div ref={hostRef} data-markdown-editor className="h-full min-h-0" />;

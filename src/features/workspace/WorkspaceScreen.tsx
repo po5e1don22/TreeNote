@@ -620,10 +620,28 @@ export function WorkspaceScreen({
         },
       );
     }
+    if (activeSpace) {
+      list.push({
+        id: 'cleanup-attachments',
+        title: 'Очистить неиспользуемые вложения',
+        run: () => {
+          void api
+            .cleanupUnusedAttachments(activeSpace.id)
+            .then((removed) =>
+              showToast(
+                removed > 0
+                  ? `Удалено неиспользуемых вложений: ${removed}`
+                  : 'Неиспользуемых вложений нет',
+              ),
+            )
+            .catch((caught: unknown) => showToast(errorMessage(caught)));
+        },
+      });
+    }
     list.push({ id: 'trash', title: 'Открыть корзину', run: () => setTrashOpen(true) });
     list.push({ id: 'settings', title: 'Настройки оформления', run: () => setSettingsOpen(true) });
     return list;
-  }, [activeTab, openSpaceTab, closeTab]);
+  }, [activeTab, activeSpace, openSpaceTab, closeTab, showToast]);
 
   const tabTitle = (tab: TabState) => {
     if (tab.kind === 'note') {
@@ -988,6 +1006,22 @@ export function WorkspaceScreen({
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
                 onToast={showToast}
                 onChanged={bumpData}
+                spaceDir={
+                  activeSpace
+                    ? `${vault.path.replace(/[\\/]+$/, '')}${
+                        vault.path.includes('\\') && !vault.path.includes('/') ? '\\' : '/'
+                      }${activeSpace.name}`
+                    : ''
+                }
+                propertiesCollapsed={settings.appearance.propertiesCollapsed}
+                onTogglePropertiesCollapsed={() =>
+                  updateSettings({
+                    appearance: {
+                      ...settings.appearance,
+                      propertiesCollapsed: !settings.appearance.propertiesCollapsed,
+                    },
+                  })
+                }
               />
             )}
             {activeTab?.kind === 'branch' && activeTab.notePath && (

@@ -15,10 +15,10 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown(
       '# Заголовок\n\n**жирный** и *курсив*\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n<script>alert(1)</script>',
     );
-    expect(html).toContain('<h1>Заголовок</h1>');
+    expect(html).toContain('<h1 data-source-line="1">Заголовок</h1>');
     expect(html).toContain('<strong>жирный</strong>');
     expect(html).toContain('<em>курсив</em>');
-    expect(html).toContain('<table>');
+    expect(html).toContain('<table data-source-line="5">');
     expect(html).not.toContain('<script>');
   });
 
@@ -51,12 +51,19 @@ describe('renderMarkdown', () => {
     expect(html).toContain('href="https://example.com"');
   });
 
+  it('renders image embeds and attachments as data-attachment', () => {
+    const html = renderMarkdown('![[схема.png|420]]\n\n![](attachments/фото.jpg)');
+    expect(html).toContain('data-attachment="схема.png"');
+    expect(html).toContain('width="420"');
+    expect(html).toContain('data-attachment="attachments/%D1%84%D0%BE%D1%82%D0%BE.jpg"');
+  });
+
   it('supports callout aliases and foldable callouts', () => {
     const html = renderMarkdown(
       '> [!hint]- Подсказка\n> Скрытый текст\n\n> [!danger] Опасно\n> Текст',
     );
     expect(html).toContain(
-      '<details class="callout callout-tip" data-callout="hint"><summary class="callout-title">',
+      '<details class="callout callout-tip" data-callout="hint" data-source-line="1"><summary class="callout-title">',
     );
     expect(html).toContain('Скрытый текст');
     expect(html).toContain('</details>');
@@ -79,7 +86,7 @@ describe('renderMarkdown', () => {
     expect(html).toContain('строка один<br>');
     expect(html).toContain('строка два');
     expect(html).toContain('callout-title-text">Заголовок</span>');
-    expect(html).toContain('<p>Текст цитаты</p>');
-    expect(html).toContain('<p>Текст цитаты</p>');
+    expect(html).toContain('<p data-source-line="4">Текст цитаты</p>');
+    expect(html).toContain('<p data-source-line="4">Текст цитаты</p>');
   });
 });

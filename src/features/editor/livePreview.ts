@@ -2,6 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
+import { hydrateAttachmentImages, isImageAttachment } from '../../lib/attachments';
 import { renderMarkdown, renderMathHtml } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { StateField, type EditorState, type Range } from '@codemirror/state';
@@ -61,6 +62,7 @@ class CalloutWidget extends WidgetType {
     const wrapper = document.createElement('div');
     wrapper.className = 'cm-live-widget cm-callout-widget';
     wrapper.innerHTML = `<div class="md-rendered cm-callout-preview">${renderMarkdown(this.source)}</div>`;
+    hydrateAttachmentImages(wrapper);
     wrapper.addEventListener('mousedown', (event) => {
       const target = event.target as HTMLElement | null;
       // Клик по сворачиваемой стрелке/details переключает блок, остальной клик — редактирование.
@@ -96,6 +98,7 @@ class CodeBlockWidget extends WidgetType {
     const wrapper = document.createElement('div');
     wrapper.className = 'cm-live-widget cm-code-widget';
     wrapper.innerHTML = `<div class="md-rendered cm-code-preview">${renderMarkdown(this.source)}</div>`;
+    hydrateAttachmentImages(wrapper);
     void renderMermaidDiagrams(wrapper);
     wrapper.addEventListener('mousedown', (event) => {
       const target = event.target as HTMLElement | null;
@@ -128,6 +131,331 @@ class CodeBlockWidget extends WidgetType {
   }
 }
 
+class InlineAttachmentWidget extends WidgetType {
+  constructor(
+    readonly target: string,
+    readonly alt: string,
+    readonly width: number | null = null,
+  ) {
+    super();
+  }
+
+  eq(other: InlineAttachmentWidget): boolean {
+    return other.target === this.target && other.alt === this.alt && other.width === this.width;
+  }
+
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('span');
+    wrapper.className = 'cm-embed-widget';
+    const img = document.createElement('img');
+    img.className = 'md-embed';
+    img.dataset.attachment = this.target;
+    img.alt = this.alt;
+    if (this.width) {
+      img.width = this.width;
+    }
+    wrapper.append(img);
+    hydrateAttachmentImages(wrapper);
+    return wrapper;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+interface ParsedTable {
+  header: string[];
+  align: string[];
+  rows: string[][];
+}
+
+function splitTableRow(line: string): string[] {
+  let text = line.trim();
+  if (text.startsWith('|')) {
+    text = text.slice(1);
+  }
+  if (text.endsWith('|') && !text.endsWith('\\|')) {
+    text = text.slice(0, -1);
+  }
+  const cells: string[] = [];
+  let current = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\' && text[i + 1] === '|') {
+      current += '|';
+      i += 1;
+    } else if (ch === '|') {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSource(source: string): ParsedTable | null {
+  const lines = source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length < 2) {
+    return null;
+  }
+  const header = splitTableRow(lines[0] ?? '');
+  const separator = splitTableRow(lines[1] ?? '');
+  if (!separator.every((cell) => /^:?-{1,}:?$/.test(cell.trim()))) {
+    return null;
+  }
+  const columns = Math.max(header.length, separator.length);
+  const align: string[] = [];
+  for (let i = 0; i < columns; i += 1) {
+    align.push(separator[i]?.trim() || '---');
+  }
+  const rows = lines.slice(2).map((line) => {
+    const cells = splitTableRow(line);
+    while (cells.length < columns) cells.push('');
+    return cells.slice(0, columns);
+  });
+  for (let i = header.length; i < columns; i += 1) header.push('');
+  return { header, align, rows };
+}
+
+function escapeTableCell(value: string): string {
+  return value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+}
+
+function serializeTable(table: ParsedTable): string {
+  const line = (cells: string[]) => `| ${cells.map(escapeTableCell).join(' | ')} |`;
+  return [line(table.header), line(table.align), ...table.rows.map(line)].join('\n');
+}
+
+/** Интерактивная таблица в Live Preview: ячейки редактируются на месте, есть «+» строка/столбец. */
+class TableEditorWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly from: number,
+    readonly to: number,
+  ) {
+    super();
+  }
+
+  eq(other: TableEditorWidget): boolean {
+    return other.source === this.source && other.from === this.from && other.to === this.to;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const parsed = parseTableSource(this.source);
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-live-widget cm-table-editor';
+    wrapper.dataset.tableId = String(this.from);
+    if (!parsed) {
+      return new CodeBlockWidget(this.source, this.from).toDOM(view);
+    }
+    wrapper.contentEditable = 'false';
+    let suppressBlur = false;
+
+    const table = document.createElement('table');
+    const thead = document.createElement('thead');
+    const headerRow = document.createElement('tr');
+    const tbody = document.createElement('tbody');
+    const makeCell = (tag: 'th' | 'td', text: string, row: number, col: number) => {
+      const cell = document.createElement(tag);
+      cell.textContent = text;
+      cell.contentEditable = 'true';
+      cell.spellcheck = false;
+      cell.dataset.row = String(row);
+      cell.dataset.col = String(col);
+      return cell;
+    };
+    parsed.header.forEach((cell, col) => {
+      headerRow.append(makeCell('th', cell, 0, col));
+    });
+    parsed.rows.forEach((row, rowIndex) => {
+      const tr = document.createElement('tr');
+      row.forEach((cell, col) => {
+        tr.append(makeCell('td', cell, rowIndex + 1, col));
+      });
+      tbody.append(tr);
+    });
+    thead.append(headerRow);
+    table.append(thead, tbody);
+    wrapper.append(table);
+
+    const addRowButton = document.createElement('button');
+    addRowButton.type = 'button';
+    addRowButton.className = 'table-add-row';
+    addRowButton.textContent = '+';
+    addRowButton.title = 'Добавить строку';
+    addRowButton.setAttribute('aria-label', 'Добавить строку');
+    const addColButton = document.createElement('button');
+    addColButton.type = 'button';
+    addColButton.className = 'table-add-col';
+    addColButton.textContent = '+';
+    addColButton.title = 'Добавить столбец';
+    addColButton.setAttribute('aria-label', 'Добавить столбец');
+    wrapper.append(addRowButton, addColButton);
+
+    const readTable = (): ParsedTable => {
+      const header = Array.from(headerRow.querySelectorAll<HTMLElement>('th')).map(
+        (cell) => cell.textContent ?? '',
+      );
+      const rows = Array.from(tbody.querySelectorAll<HTMLElement>('tr')).map((tr) =>
+        Array.from(tr.querySelectorAll<HTMLElement>('td')).map((cell) => cell.textContent ?? ''),
+      );
+      return { header, align: [...parsed.align], rows };
+    };
+
+    const dispatchTable = (
+      next: ParsedTable,
+      focus?: { row: number; col: number } | null,
+      exit = false,
+    ) => {
+      suppressBlur = true;
+      const nextSource = serializeTable(next);
+      const currentDocEnd = this.from + this.source.length;
+      if (exit) {
+        const after = view.state.doc.sliceString(currentDocEnd);
+        const hasNextLine = after.startsWith('\n');
+        const insert = hasNextLine ? nextSource : `${nextSource}\n\n`;
+        // Курсор ставим уже на следующую строку после таблицы, чтобы вышел из неё.
+        const anchor = this.from + insert.length + (hasNextLine ? 1 : 0);
+        view.dispatch({
+          changes: { from: this.from, to: currentDocEnd, insert },
+          selection: { anchor },
+        });
+        view.focus();
+        return;
+      }
+      view.dispatch({ changes: { from: this.from, to: currentDocEnd, insert: nextSource } });
+      if (focus) {
+        requestAnimationFrame(() => {
+          const root = view.dom.querySelector<HTMLElement>(
+            `.cm-table-editor[data-table-id="${this.from}"]`,
+          );
+          const cell = root?.querySelector<HTMLElement>(
+            `[data-row="${focus.row}"][data-col="${focus.col}"]`,
+          );
+          if (cell) {
+            cell.focus();
+            const range = document.createRange();
+            range.selectNodeContents(cell);
+            range.collapse(false);
+            const selection = window.getSelection();
+            selection?.removeAllRanges();
+            selection?.addRange(range);
+          }
+        });
+      }
+    };
+
+    wrapper.addEventListener('focusout', (event) => {
+      if (suppressBlur) {
+        return;
+      }
+      const next = event.relatedTarget as Node | null;
+      if (next && wrapper.contains(next)) {
+        return;
+      }
+      const current = readTable();
+      if (serializeTable(current) !== this.source) {
+        dispatchTable(current);
+      }
+    });
+
+    wrapper.addEventListener('keydown', (event) => {
+      const target = event.target as HTMLElement | null;
+      const cell = target?.closest<HTMLElement>('[data-row][data-col]');
+      if (!cell) {
+        return;
+      }
+      const row = Number(cell.dataset.row);
+      const col = Number(cell.dataset.col);
+      const current = readTable();
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const isLast = row >= current.rows.length;
+        if (isLast) {
+          const lastRow = current.rows[row - 1] ?? [];
+          const emptyRow = lastRow.every((value) => value.trim() === '');
+          if (row > 0 && emptyRow) {
+            // Enter на пустой последней строке выходит из таблицы.
+            current.rows.pop();
+            dispatchTable(current, null, true);
+            return;
+          }
+          current.rows.push(Array.from({ length: current.header.length }, () => ''));
+          dispatchTable(current, { row: row + 1, col });
+          return;
+        }
+        dispatchTable(current, { row: row + 1, col });
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        const columns = current.header.length;
+        let nextRow = row;
+        let nextCol = col + (event.shiftKey ? -1 : 1);
+        if (nextCol >= columns) {
+          nextCol = 0;
+          nextRow += 1;
+          if (nextRow > current.rows.length) {
+            current.rows.push(Array.from({ length: columns }, () => ''));
+          }
+        } else if (nextCol < 0) {
+          nextCol = columns - 1;
+          nextRow -= 1;
+          if (nextRow < 0) {
+            nextRow = 0;
+            nextCol = 0;
+          }
+        }
+        dispatchTable(current, { row: nextRow, col: nextCol });
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        cell.blur();
+      }
+    });
+
+    wrapper.addEventListener('paste', (event) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-row][data-col]')) {
+        return;
+      }
+      event.preventDefault();
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      document.execCommand('insertText', false, text.replace(/\r?\n/g, ' '));
+    });
+
+    addRowButton.addEventListener('mousedown', (event) => event.preventDefault());
+    addRowButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = readTable();
+      const newRow = current.rows.length;
+      current.rows.push(Array.from({ length: current.header.length }, () => ''));
+      dispatchTable(current, { row: newRow + 1, col: 0 });
+    });
+    addColButton.addEventListener('mousedown', (event) => event.preventDefault());
+    addColButton.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = readTable();
+      const newCol = current.header.length;
+      current.header.push('');
+      current.align.push('---');
+      current.rows.forEach((row) => row.push(''));
+      dispatchTable(current, { row: 0, col: newCol });
+    });
+
+    return wrapper;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
 class BlockHtmlWidget extends WidgetType {
   constructor(
     readonly html: string,
@@ -141,6 +469,7 @@ class BlockHtmlWidget extends WidgetType {
   toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div');
     wrapper.innerHTML = this.html;
+    hydrateAttachmentImages(wrapper);
     wrapper.addEventListener('mousedown', (event) => {
       event.preventDefault();
       view.dispatch({ selection: { anchor: this.pos } });
@@ -347,8 +676,18 @@ function buildDecorations(state: EditorState): DecorationSet {
     if (closing > 0) {
       for (let n = 1; n <= closing; n += 1) {
         frontmatterLines.add(n);
-        addLine(doc.line(n).from, 'cm-frontmatter');
       }
+      // В Live Preview frontmatter заменяется панелью свойств над заметкой.
+      // Исходный YAML скрыт; свойства редактируются в панели.
+      items.push(
+        Decoration.replace({
+          block: true,
+          widget: new BlockHtmlWidget(
+            '<div class="cm-frontmatter-hidden"></div>',
+            doc.line(1).from,
+          ),
+        }).range(doc.line(1).from, doc.line(closing).to),
+      );
     }
   }
 
@@ -416,7 +755,11 @@ function buildDecorations(state: EditorState): DecorationSet {
             items.push(
               Decoration.replace({
                 block: true,
-                widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
+                widget: new TableEditorWidget(
+                  doc.sliceString(node.from, node.to),
+                  node.from,
+                  node.to,
+                ),
               }).range(node.from, node.to),
             );
           }
@@ -430,6 +773,17 @@ function buildDecorations(state: EditorState): DecorationSet {
             if (cursorLines.has(n)) {
               anyCursor = true;
             }
+          }
+          const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(doc.line(first).text)?.[1] ?? '';
+          if (info.toLowerCase() === 'mermaid' && !anyCursor) {
+            // Как с блочными формулами: диаграмма рендерится, клик открывает исходник.
+            items.push(
+              Decoration.replace({
+                block: true,
+                widget: new CodeBlockWidget(doc.sliceString(node.from, node.to), node.from),
+              }).range(node.from, node.to),
+            );
+            return false;
           }
           for (let n = first; n <= last; n += 1) {
             const classes = ['cm-codeblock'];
@@ -448,7 +802,6 @@ function buildDecorations(state: EditorState): DecorationSet {
             // Как в Obsidian: строки-ограды остаются на месте (резервируют высоту),
             // но их текст скрыт, а в верхней строке показывается метка языка и копирование.
             const openLine = doc.line(first);
-            const info = /^\s*(?:```|~~~)\s*([^\s`]*)/.exec(openLine.text)?.[1] ?? '';
             const body: string[] = [];
             for (let n = first + 1; n < last; n += 1) {
               body.push(doc.line(n).text);
@@ -501,8 +854,17 @@ function buildDecorations(state: EditorState): DecorationSet {
             }
             return false;
           }
+          let depth = 1;
+          for (let parent = node.node.parent; parent; parent = parent.parent) {
+            if (parent.name === 'Blockquote') {
+              depth += 1;
+            }
+          }
           for (let n = first; n <= last; n += 1) {
             addLine(doc.line(n).from, 'cm-blockquote');
+            if (depth > 1) {
+              addLine(doc.line(n).from, `cm-blockquote-depth-${Math.min(depth, 4)}`);
+            }
           }
         } else if (name === 'QuoteMark') {
           if (!active) {
@@ -689,8 +1051,23 @@ function buildDecorations(state: EditorState): DecorationSet {
       const embedded = raw.startsWith('!');
       const innerStart = line.from + start + (embedded ? 3 : 2);
       const innerEnd = line.from + end - 2;
+      const [beforePipe, aliasRaw] = inner.split('|');
+      const target = (beforePipe ?? '').split('#')[0]?.trim() ?? '';
+      if (embedded && isImageAttachment(target)) {
+        const alias = (aliasRaw ?? '').trim();
+        const numeric = /^(\d+)(?:px)?$/i.exec(alias);
+        items.push(
+          Decoration.replace({
+            widget: new InlineAttachmentWidget(
+              target,
+              numeric ? target : alias || target,
+              numeric ? Number(numeric[1]) : null,
+            ),
+          }).range(line.from + start, line.from + end),
+        );
+        continue;
+      }
       const cls = embedded ? 'cm-wikilink cm-wikilink-embed' : 'cm-wikilink';
-      const target = (inner.split('|')[0] ?? '').split('#')[0]?.trim() ?? '';
       const attrs = target
         ? { 'data-wikilink': target, title: 'Ctrl+клик — открыть заметку' }
         : undefined;
@@ -716,6 +1093,18 @@ function buildDecorations(state: EditorState): DecorationSet {
       const label = match[1] ?? '';
       const url = match[2] ?? '';
       const embedded = raw.startsWith('!');
+      if (
+        embedded &&
+        !/^https?:/i.test(url) &&
+        (isImageAttachment(url) || url.startsWith('attachments/'))
+      ) {
+        items.push(
+          Decoration.replace({
+            widget: new InlineAttachmentWidget(url, label),
+          }).range(line.from + start, line.from + end),
+        );
+        continue;
+      }
       const labelStart = line.from + start + (embedded ? 2 : 1);
       const labelEnd = labelStart + label.length;
       const attrs = embedded

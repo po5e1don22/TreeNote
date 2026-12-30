@@ -160,3 +160,13 @@ export interface SyncReport {
   spacesChanged: boolean;
   notesChanged: number;
 }
+
+export interface AttachmentInfo {
+  name: string;
+  path: string;
+  absolutePath: string;
+  copied: boolean;
+  deduplicated: boolean;
+  size: number;
+  markdown: string;
+}

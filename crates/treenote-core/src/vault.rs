@@ -1700,6 +1700,172 @@ impl Vault {
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
     }
 
+    // ───────────────────────── Вложения ─────────────────────────
+
+    /// Импортирует файл как вложение пространства.
+    ///
+    /// При `copy = true` файл копируется в `<пространство>/attachments/` с дедупликацией
+    /// по SHA-256; при `copy = false` в заметку подключается исходный файл без копирования.
+    pub fn import_attachment(
+        &mut self,
+        space_id: &str,
+        source_path: &str,
+        copy: bool,
+    ) -> Result<AttachmentInfo> {
+        let source = Path::new(source_path);
+        if !source.is_file() {
+            return Err(CoreError::NotFound(format!(
+                "файл вложения {}",
+                source.display()
+            )));
+        }
+        let source = fs::canonicalize(source).map_err(|e| CoreError::io(source, e))?;
+        let bytes = fs::read(&source).map_err(|e| CoreError::io(&source, e))?;
+        let raw_name = source
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("вложение");
+        if !copy {
+            return Ok(Self::linked_attachment(
+                &source,
+                raw_name,
+                bytes.len() as u64,
+            ));
+        }
+        self.save_attachment_bytes_inner(space_id, raw_name, &bytes)
+    }
+
+    /// Сохраняет переданные байты (например, изображение из буфера обмена) в `attachments/`.
+    pub fn save_attachment_bytes(
+        &mut self,
+        space_id: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<AttachmentInfo> {
+        self.save_attachment_bytes_inner(space_id, file_name, bytes)
+    }
+
+    /// Удаляет неиспользуемые вложения из `attachments/` пространства.
+    /// Возвращает количество удалённых файлов.
+    pub fn cleanup_unused_attachments(&mut self, space_id: &str) -> Result<usize> {
+        let idx = self.space_index(space_id)?;
+        let space_dir = self.root.join(&self.spaces[idx].name);
+        let attachments_dir = space_dir.join("attachments");
+        if !attachments_dir.is_dir() {
+            return Ok(0);
+        }
+        let mut notes_text = String::new();
+        for entry in fs::read_dir(&space_dir).map_err(|e| CoreError::io(&space_dir, e))? {
+            let entry = entry.map_err(|e| CoreError::io(&space_dir, e))?;
+            let path = entry.path();
+            if path.is_dir() {
+                continue;
+            }
+            if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_lowercase())
+                == Some("md".into())
+            {
+                notes_text.push_str(&read_text_lossy(&path)?);
+                notes_text.push('\n');
+            }
+        }
+        let mut removed = 0usize;
+        for entry in
+            fs::read_dir(&attachments_dir).map_err(|e| CoreError::io(&attachments_dir, e))?
+        {
+            let entry = entry.map_err(|e| CoreError::io(&attachments_dir, e))?;
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if notes_text.contains(&name) {
+                continue;
+            }
+            fs::remove_file(&path).map_err(|e| CoreError::io(&path, e))?;
+            removed += 1;
+        }
+        self.spaces[idx].updated_at = now_ms();
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])?;
+        Ok(removed)
+    }
+
+    fn save_attachment_bytes_inner(
+        &mut self,
+        space_id: &str,
+        raw_name: &str,
+        bytes: &[u8],
+    ) -> Result<AttachmentInfo> {
+        let idx = self.space_index(space_id)?;
+        let space_dir = self.root.join(&self.spaces[idx].name);
+        let attachments_dir = space_dir.join("attachments");
+        fs::create_dir_all(&attachments_dir).map_err(|e| CoreError::io(&attachments_dir, e))?;
+        let hash = hash_bytes(bytes);
+        let mut existing_names: HashSet<String> = HashSet::new();
+        if let Ok(entries) = fs::read_dir(&attachments_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Ok(existing) = fs::read(&path) {
+                    if existing.len() == bytes.len() && hash_bytes(&existing) == hash {
+                        return Ok(Self::copied_attachment(
+                            &space_dir,
+                            &name,
+                            true,
+                            bytes.len() as u64,
+                        ));
+                    }
+                }
+                existing_names.insert(name.to_lowercase());
+            }
+        }
+        let name = unique_attachment_name(&existing_names, raw_name);
+        let target = attachments_dir.join(&name);
+        write_atomic(&target, bytes)?;
+        Ok(Self::copied_attachment(
+            &space_dir,
+            &name,
+            false,
+            bytes.len() as u64,
+        ))
+    }
+
+    fn copied_attachment(
+        space_dir: &Path,
+        name: &str,
+        deduplicated: bool,
+        size: u64,
+    ) -> AttachmentInfo {
+        let path = format!("attachments/{name}");
+        let absolute = space_dir.join("attachments").join(name);
+        AttachmentInfo {
+            name: name.to_string(),
+            path,
+            absolute_path: absolute.display().to_string(),
+            copied: true,
+            deduplicated,
+            size,
+            markdown: attachment_markdown(name, &absolute, true),
+        }
+    }
+
+    fn linked_attachment(source: &Path, name: &str, size: u64) -> AttachmentInfo {
+        AttachmentInfo {
+            name: name.to_string(),
+            path: source.display().to_string(),
+            absolute_path: source.display().to_string(),
+            copied: false,
+            deduplicated: false,
+            size,
+            markdown: attachment_markdown(name, source, false),
+        }
+    }
+
     fn update_note_meta<F>(&mut self, space_id: &str, path: &str, update: F) -> Result<()>
     where
         F: FnOnce(&mut NoteMeta) -> Result<()>,
@@ -1913,6 +2079,83 @@ pub fn note_title(path: &str) -> String {
         .and_then(|s| s.to_str())
         .unwrap_or(path)
         .to_string()
+}
+
+fn is_image_file(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    [
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif",
+    ]
+    .iter()
+    .any(|ext| lower.ends_with(ext))
+}
+
+fn attachment_markdown(name: &str, absolute_or_target: &Path, copied: bool) -> String {
+    if is_image_file(name) {
+        if copied {
+            format!("![[{name}]]")
+        } else {
+            let path = absolute_or_target.display().to_string().replace('\\', "/");
+            let encoded = path
+                .split('/')
+                .map(|part| part.replace(' ', "%20"))
+                .collect::<Vec<_>>()
+                .join("/");
+            format!("![]({encoded})")
+        }
+    } else if copied {
+        format!("[{name}](attachments/{name})")
+    } else {
+        format!("[{name}]({})", absolute_or_target.display())
+    }
+}
+
+fn sanitize_attachment_name(raw: &str) -> String {
+    let path = Path::new(raw);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(sanitize_title)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "вложение".to_string());
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| {
+            s.chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(12)
+                .collect::<String>()
+                .to_lowercase()
+        })
+        .filter(|s| !s.is_empty());
+    match ext {
+        Some(ext) => format!("{stem}.{ext}"),
+        None => stem,
+    }
+}
+
+fn unique_attachment_name(existing: &HashSet<String>, raw_name: &str) -> String {
+    let sanitized = sanitize_attachment_name(raw_name);
+    if !existing.contains(&sanitized.to_lowercase()) {
+        return sanitized;
+    }
+    let path = Path::new(&sanitized);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("вложение");
+    let ext = path.extension().and_then(|s| s.to_str());
+    for n in 2..10_000 {
+        let candidate = match ext {
+            Some(ext) => format!("{stem}-{n}.{ext}"),
+            None => format!("{stem}-{n}"),
+        };
+        if !existing.contains(&candidate.to_lowercase()) {
+            return candidate;
+        }
+    }
+    sanitized
 }
 
 fn validate_note_path(path: &str) -> Result<()> {
