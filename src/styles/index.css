@@ -1201,3 +1201,64 @@ html[data-centered-content='false'] .cm-properties-host-inner {
 .cm-properties-host .properties-panel {
   margin-bottom: 0;
 }
+
+/* Содержимое карточек графа: форматированный предпросмотр и полный просмотр */
+.graph-card-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 14px 12px;
+  max-width: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-size: 0.88em;
+  line-height: 1.55;
+  user-select: text;
+  overscroll-behavior: contain;
+}
+.graph-card-compact {
+  overflow: hidden;
+  padding-top: 2px;
+  pointer-events: none;
+  user-select: none;
+}
+.graph-card-content > :first-child {
+  margin-top: 0;
+}
+.graph-card-content h1,
+.graph-card-content h2,
+.graph-card-content h3,
+.graph-card-content h4 {
+  margin: 0.5em 0 0.3em;
+  line-height: 1.25;
+}
+.graph-card-content h1 {
+  font-size: 1.35em;
+}
+.graph-card-content h2 {
+  font-size: 1.2em;
+}
+.graph-card-content h3 {
+  font-size: 1.08em;
+}
+.graph-card-content p,
+.graph-card-content ul,
+.graph-card-content ol,
+.graph-card-content blockquote,
+.graph-card-content pre,
+.graph-card-content table {
+  margin: 0.4em 0;
+}
+.graph-card-content pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+}
+.graph-card-content .task-checkbox {
+  pointer-events: auto;
+  cursor: pointer;
+}
+.graph-card-content blockquote.callout {
+  margin: 0.4em 0;
+}
+.graph-card-content .callout-title {
+  margin: 0;
+}

@@ -7,72 +7,89 @@ export interface NavigationRect {
   height: number;
 }
 
+export interface NavigationNote {
+  path: string;
+  parent: string | null;
+  order: number;
+}
+
+function centerY(rect: NavigationRect): number {
+  return rect.y + rect.height / 2;
+}
+
 /**
- * Ищет ближайшую карточку в заданном направлении от текущей.
- * Если ничего не выбрано — возвращает самую верхнюю левую карточку (корень).
+ * Переход по дереву с клавиатуры:
+ * - влево — к родителю;
+ * - вправо — к первому/ближайшему потомку, а если потомков нет — к ближайшей карточке справа;
+ * - вверх/вниз — к предыдущему/следующему соседу среди братьев.
  */
 export function findAdjacentCard(
   cards: Map<string, NavigationRect>,
+  notes: NavigationNote[],
   currentPath: string | null,
   direction: NavigateDirection,
 ): string | null {
-  const items = [...cards.entries()];
-  if (items.length === 0) {
+  if (cards.size === 0) {
     return null;
   }
+  const noteByPath = new Map(notes.map((note) => [note.path, note]));
+  const cardsInColumnOrder = [...cards.entries()].sort(
+    (a, b) => a[1].x - b[1].x || a[1].y - b[1].y,
+  );
   if (currentPath === null || !cards.has(currentPath)) {
-    let first: [string, NavigationRect] | null = null;
-    for (const item of items) {
-      if (
-        first === null ||
-        item[1].x < first[1].x ||
-        (item[1].x === first[1].x && item[1].y < first[1].y)
-      ) {
-        first = item;
-      }
-    }
-    return first?.[0] ?? null;
+    // При отсутствии выбора — корневая карточка (или самая левая-верхняя).
+    const root = cardsInColumnOrder.find(([path]) => {
+      const parent = noteByPath.get(path)?.parent ?? null;
+      return parent === null || !cards.has(parent);
+    });
+    return root?.[0] ?? cardsInColumnOrder[0]?.[0] ?? null;
   }
-  const current = cards.get(currentPath);
-  if (!current) {
+  const currentNote = noteByPath.get(currentPath);
+  const currentRect = cards.get(currentPath)!;
+  if (direction === 'left') {
+    if (currentNote?.parent && cards.has(currentNote.parent)) {
+      return currentNote.parent;
+    }
     return null;
   }
-  const cx = current.x + current.width / 2;
-  const cy = current.y + current.height / 2;
-  let best: string | null = null;
-  let bestScore = Number.POSITIVE_INFINITY;
-  for (const [path, rect] of items) {
-    if (path === currentPath) {
-      continue;
+  if (direction === 'right') {
+    const children = notes
+      .filter((note) => note.parent === currentPath && cards.has(note.path))
+      .sort((a, b) => a.order - b.order);
+    if (children.length > 0) {
+      // Ближайший по вертикали потомок (обычно центральный).
+      const cy = centerY(currentRect);
+      return children
+        .map((child) => ({
+          path: child.path,
+          distance: Math.abs(centerY(cards.get(child.path)!) - cy),
+        }))
+        .sort((a, b) => a.distance - b.distance || a.path.localeCompare(b.path))[0]!.path;
     }
-    const ix = rect.x + rect.width / 2;
-    const iy = rect.y + rect.height / 2;
-    const dx = ix - cx;
-    const dy = iy - cy;
-    let main = 0;
-    let cross = 0;
-    if (direction === 'right') {
-      if (dx <= 1) continue;
-      main = dx;
-      cross = Math.abs(dy);
-    } else if (direction === 'left') {
-      if (dx >= -1) continue;
-      main = -dx;
-      cross = Math.abs(dy);
-    } else if (direction === 'down') {
-      if (dy <= 1) continue;
-      main = dy;
-      cross = Math.abs(dx);
-    } else {
-      if (dy >= -1) continue;
-      main = -dy;
-      cross = Math.abs(dx);
+    // Лист: переходим к ближайшей карточке правее (следующая колонка).
+    const rightCandidates = cardsInColumnOrder.filter(
+      ([path, rect]) => path !== currentPath && rect.x >= currentRect.x + currentRect.width - 1,
+    );
+    if (rightCandidates.length === 0) {
+      return null;
     }
-    const score = main + cross * 0.7;
-    if (score < bestScore) {
-      bestScore = score;
-      best = path;
-    }
+    const cy = centerY(currentRect);
+    return rightCandidates
+      .map(([path, rect]) => ({
+        path,
+        score: Math.abs(centerY(rect) - cy) + (rect.x - currentRect.x) * 0.05,
+      }))
+      .sort((a, b) => a.score - b.score || a.path.localeCompare(b.path))[0]!.path;
   }
-  return best;
+  // Вверх/вниз — среди братьев (или корней) по порядку.
+  const parent = currentNote?.parent ?? null;
+  const siblings = notes
+    .filter((note) => (note.parent ?? null) === parent && cards.has(note.path))
+    .sort((a, b) => a.order - b.order || a.path.localeCompare(b.path));
+  const index = siblings.findIndex((note) => note.path === currentPath);
+  if (index === -1) {
+    return null;
+  }
+  const nextIndex = direction === 'up' ? index - 1 : index + 1;
+  return siblings[nextIndex]?.path ?? null;
 }

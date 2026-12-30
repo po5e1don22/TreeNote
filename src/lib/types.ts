@@ -144,6 +144,7 @@ export interface NoteSummary {
   groupId: string | null;
   favorite: boolean;
   excerpt: string;
+  markdownPreview: string;
   preview: string;
   modifiedAt: number;
 }

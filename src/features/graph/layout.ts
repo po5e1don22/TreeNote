@@ -58,11 +58,14 @@ export function estimateCompactHeight(note: Pick<NoteSummary, 'title' | 'excerpt
 
 /** Размеры карточки: ручные переопределения или значения по умолчанию. */
 export function cardSize(note: NoteSummary): { width: number; height: number } {
-  const defaultWidth = note.expanded ? EXPANDED_WIDTH : COMPACT_WIDTH;
-  const defaultHeight = note.expanded ? EXPANDED_HEIGHT : estimateCompactHeight(note);
+  // Свёрнутая карточка всегда компактная; пользовательский размер относится
+  // к развёрнутому состоянию и восстанавливается при следующем разворачивании.
+  if (!note.expanded) {
+    return { width: COMPACT_WIDTH, height: estimateCompactHeight(note) };
+  }
   return {
-    width: note.width ?? defaultWidth,
-    height: note.height ?? defaultHeight,
+    width: note.width ?? EXPANDED_WIDTH,
+    height: note.height ?? EXPANDED_HEIGHT,
   };
 }
 

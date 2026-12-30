@@ -1239,6 +1239,13 @@ export function WorkspaceScreen({
               <GraphView
                 key={activeTab.id}
                 spaceId={activeTab.spaceId}
+                spaceDir={
+                  activeSpace
+                    ? `${vault.path.replace(/[\\/]+$/, '')}${
+                        vault.path.includes('\\') && !vault.path.includes('/') ? '\\' : '/'
+                      }${activeSpace.name}`
+                    : ''
+                }
                 revision={dataVersion}
                 refreshToken={refreshToken}
                 handleRef={graphRef}

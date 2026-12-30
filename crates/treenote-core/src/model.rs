@@ -330,6 +330,8 @@ pub struct NoteSummary {
     pub group_id: Option<String>,
     pub favorite: bool,
     pub excerpt: String,
+    /// Исходный Markdown-фрагмент заметки для компактного форматированного превью карточки.
+    pub markdown_preview: String,
     /// Текст заметки без разметки (начало) — для развёрнутой карточки на графе.
     pub preview: String,
     pub modified_at: i64,

@@ -339,6 +339,7 @@ impl Vault {
                 let note = IndexedNote {
                     title,
                     excerpt: make_excerpt(&plain),
+                    markdown_preview: crate::markdown::markdown_preview(&content),
                     plain_text: plain,
                     content_hash: hash,
                     size: bytes.len() as i64,
@@ -552,6 +553,7 @@ impl Vault {
             title,
             plain_text: String::new(),
             excerpt: String::new(),
+            markdown_preview: String::new(),
             content_hash: hash_bytes(b""),
             size: 0,
             modified_at: now_ms(),
@@ -1252,13 +1254,9 @@ impl Vault {
     }
 
     pub fn set_note_expanded(&mut self, space_id: &str, path: &str, expanded: bool) -> Result<()> {
+        // Пользовательский размер сохраняется между сворачиванием и разворачиванием.
         self.update_note_meta(space_id, path, move |meta| {
             meta.expanded = expanded;
-            if !expanded {
-                // Свёрнутая карточка возвращается к обычным размерам.
-                meta.width = None;
-                meta.height = None;
-            }
             Ok(())
         })
     }
@@ -2195,6 +2193,7 @@ impl Vault {
         let note = IndexedNote {
             title: note_title(path),
             excerpt: make_excerpt(&plain),
+            markdown_preview: crate::markdown::markdown_preview(content),
             plain_text: plain,
             content_hash: hash_bytes(content.as_bytes()),
             size: content.len() as i64,
@@ -2243,6 +2242,10 @@ impl Vault {
             excerpt: indexed
                 .as_ref()
                 .map(|n| n.excerpt.clone())
+                .unwrap_or_default(),
+            markdown_preview: indexed
+                .as_ref()
+                .map(|n| n.markdown_preview.clone())
                 .unwrap_or_default(),
             preview,
             modified_at: indexed.map(|n| n.modified_at).unwrap_or(0),

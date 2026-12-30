@@ -574,7 +574,7 @@ fn layout_metadata_groups_favorites_and_links_work() {
         )
         .is_err());
 
-    // Свёрнутая развёрнутая карточка теряет ручные размеры.
+    // Свёрнутая карточка сохраняет пользовательские размеры для следующего разворачивания.
     vault.set_note_expanded(&space.id, &b.path, false).unwrap();
 
     let notes = vault.list_notes(&space.id).unwrap();
@@ -583,7 +583,7 @@ fn layout_metadata_groups_favorites_and_links_work() {
     assert_eq!(alpha.color, None);
     let beta = notes.iter().find(|n| n.path == b.path).unwrap();
     assert!(!beta.expanded);
-    assert_eq!((beta.width, beta.height), (None, None));
+    assert_eq!((beta.width, beta.height), (Some(420.0), Some(360.0)));
     assert_eq!((beta.x, beta.y), (Some(300.0), Some(-40.0)));
     let gamma = notes.iter().find(|n| n.path == c.path).unwrap();
     assert!(gamma.collapsed);

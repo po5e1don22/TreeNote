@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import type { NoteSummary } from '../../lib/types';
-import { cardSize, COMPACT_WIDTH, GAP_X, layoutGraph } from './layout';
+import {
+  cardSize,
+  COMPACT_WIDTH,
+  EXPANDED_HEIGHT,
+  EXPANDED_WIDTH,
+  GAP_X,
+  layoutGraph,
+} from './layout';
 
 function note(path: string, overrides: Partial<NoteSummary> = {}): NoteSummary {
   return {
@@ -20,6 +27,7 @@ function note(path: string, overrides: Partial<NoteSummary> = {}): NoteSummary {
     groupId: null,
     favorite: false,
     excerpt: '',
+    markdownPreview: '',
     preview: '',
     modifiedAt: 0,
     ...overrides,
@@ -115,7 +123,7 @@ describe('layoutGraph', () => {
     expect(big.y + big.height).toBeLessThan(compact.y);
 
     const sized = layoutGraph([
-      note('A.md', { width: 500, height: 90, order: 0 }),
+      note('A.md', { expanded: true, width: 500, height: 90, order: 0 }),
       note('B.md', { order: 1 }),
     ]);
     const a = sized.cards.get('A.md')!;
@@ -213,7 +221,7 @@ describe('layoutGraph', () => {
   it('reflows the next column and avoids overlaps when a card is resized and another expanded', () => {
     const layout = layoutGraph([
       note('Parent.md'),
-      note('First.md', { parent: 'Parent.md', order: 0, width: 520, height: 320 }),
+      note('First.md', { parent: 'Parent.md', order: 0, expanded: true, width: 520, height: 320 }),
       note('Second.md', { parent: 'Parent.md', order: 1 }),
       note('Child of first.md', { parent: 'First.md', order: 0 }),
       note('Grandchild of parent.md', { parent: 'Parent.md', order: 2 }),
@@ -237,6 +245,18 @@ describe('layoutGraph', () => {
         expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
       }
     }
+  });
+
+  it('keeps collapsed cards compact even when a custom expanded size is saved', () => {
+    const collapsed = note('A.md', { expanded: false, width: 500, height: 300 });
+    const expanded = note('B.md', { expanded: true, width: 500, height: 300 });
+    const defaultExpanded = note('C.md', { expanded: true });
+    expect(cardSize(collapsed).width).toBe(COMPACT_WIDTH);
+    expect(cardSize(expanded)).toMatchObject({ width: 500, height: 300 });
+    expect(cardSize(defaultExpanded)).toMatchObject({
+      width: EXPANDED_WIDTH,
+      height: EXPANDED_HEIGHT,
+    });
   });
 
   it('returns an empty layout for no notes', () => {

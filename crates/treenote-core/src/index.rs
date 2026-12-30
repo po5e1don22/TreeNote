@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::{CoreError, Result};
 use crate::search::stemmed_index_text;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Строка индекса с данными одной заметки.
 #[derive(Debug, Clone)]
@@ -20,6 +20,7 @@ pub struct IndexedNote {
     pub title: String,
     pub plain_text: String,
     pub excerpt: String,
+    pub markdown_preview: String,
     pub content_hash: String,
     pub size: i64,
     pub modified_at: i64,
@@ -80,6 +81,7 @@ impl Index {
                     title TEXT NOT NULL,
                     plain_text TEXT NOT NULL DEFAULT '',
                     excerpt TEXT NOT NULL DEFAULT '',
+                    markdown_preview TEXT NOT NULL DEFAULT '',
                     content_hash TEXT NOT NULL,
                     size INTEGER NOT NULL DEFAULT 0,
                     modified_at INTEGER NOT NULL DEFAULT 0,
@@ -139,12 +141,13 @@ impl Index {
     pub fn upsert_note(&mut self, space_id: &str, path: &str, note: &IndexedNote) -> Result<()> {
         let tx = self.conn.transaction()?;
         tx.execute(
-            "INSERT INTO notes(space_id, path, title, plain_text, excerpt, content_hash, size, modified_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO notes(space_id, path, title, plain_text, excerpt, markdown_preview, content_hash, size, modified_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT(space_id, path) DO UPDATE SET
                 title = excluded.title,
                 plain_text = excluded.plain_text,
                 excerpt = excluded.excerpt,
+                markdown_preview = excluded.markdown_preview,
                 content_hash = excluded.content_hash,
                 size = excluded.size,
                 modified_at = excluded.modified_at",
@@ -154,6 +157,7 @@ impl Index {
                 note.title,
                 note.plain_text,
                 note.excerpt,
+                note.markdown_preview,
                 note.content_hash,
                 note.size,
                 note.modified_at
@@ -195,7 +199,7 @@ impl Index {
         let note = self
             .conn
             .query_row(
-                "SELECT title, plain_text, excerpt, content_hash, size, modified_at
+                "SELECT title, plain_text, excerpt, markdown_preview, content_hash, size, modified_at
                  FROM notes WHERE space_id = ?1 AND path = ?2",
                 params![space_id, path],
                 |row| {
@@ -203,9 +207,10 @@ impl Index {
                         title: row.get(0)?,
                         plain_text: row.get(1)?,
                         excerpt: row.get(2)?,
-                        content_hash: row.get(3)?,
-                        size: row.get(4)?,
-                        modified_at: row.get(5)?,
+                        markdown_preview: row.get(3)?,
+                        content_hash: row.get(4)?,
+                        size: row.get(5)?,
+                        modified_at: row.get(6)?,
                     })
                 },
             )

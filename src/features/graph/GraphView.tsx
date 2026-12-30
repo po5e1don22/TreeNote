@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -32,8 +33,11 @@ import {
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
 import { Modal, primaryButtonClass, secondaryButtonClass } from '../../components/Modal';
 import { PromptDialog, type PromptRequest } from '../../components/PromptDialog';
+import { hydrateAttachmentImages, setAttachmentContext } from '../../lib/attachments';
 import { api } from '../../lib/api';
 import { errorMessage } from '../../lib/format';
+import { renderMarkdown } from '../../lib/markdown';
+import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { PALETTE, paletteColor, withAlpha } from '../../lib/palette';
 import type { GroupMeta, LinkInfo, NoteSummary } from '../../lib/types';
 import {
@@ -52,6 +56,61 @@ import {
 import { layoutGraph, type LayoutRect } from './layout';
 import { findAdjacentCard, type NavigateDirection } from './navigation';
 
+const CARD_MARKDOWN_CACHE = new Map<string, string>();
+
+/** Рендер Markdown для карточки графа с кэшированием (панорамирование не перерендеривает всё). */
+function renderCardMarkdown(source: string, interactive: boolean): string {
+  const key = `${interactive ? 'i' : 'c'}:${source}`;
+  const cached = CARD_MARKDOWN_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let html = renderMarkdown(source);
+  if (interactive) {
+    html = html.replace(
+      /<input class="task-checkbox" type="checkbox" disabled/g,
+      '<input class="task-checkbox" type="checkbox"',
+    );
+  }
+  if (CARD_MARKDOWN_CACHE.size > 800) {
+    CARD_MARKDOWN_CACHE.clear();
+  }
+  CARD_MARKDOWN_CACHE.set(key, html);
+  return html;
+}
+
+/** Переключает отмеченную задачу по её порядковому номеру в Markdown-тексте. */
+function toggleTaskAtIndex(content: string, index: number): { text: string; changed: boolean } {
+  const lines = content.split('\n');
+  let seen = 0;
+  let inFence = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) {
+      continue;
+    }
+    const match = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\])/.exec(line);
+    if (!match) {
+      continue;
+    }
+    if (seen === index) {
+      lines[i] = line.replace(
+        /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\])/,
+        (_m, prefix: string, _state: string, suffix: string) =>
+          `${prefix}${match[2] === ' ' ? 'x' : ' '}${suffix}`,
+      );
+      return { text: lines.join('\n'), changed: true };
+    }
+    seen += 1;
+  }
+  return { text: content, changed: false };
+}
+
 export interface GraphHandle {
   createNote: (parent: string | null) => void;
   createChild: () => void;
@@ -69,6 +128,7 @@ export interface GraphHandle {
 
 interface GraphViewProps {
   spaceId: string;
+  spaceDir: string;
   revision: number;
   refreshToken: number;
   handleRef: MutableRefObject<GraphHandle | null>;
@@ -261,6 +321,7 @@ export function GraphView({
   revision,
   refreshToken,
   handleRef,
+  spaceDir,
   onOpenNote,
   onOpenBranch,
   focusPath = null,
@@ -269,6 +330,9 @@ export function GraphView({
   onChanged,
 }: GraphViewProps) {
   const [notes, setNotes] = useState<NoteSummary[] | null>(null);
+  const [expandedDocs, setExpandedDocs] = useState<
+    Map<string, { content: string; baseHash: string }>
+  >(new Map());
   const [groups, setGroups] = useState<GroupMeta[]>([]);
   const [links, setLinks] = useState<LinkInfo[]>([]);
   const [viewport, setViewport] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
@@ -327,6 +391,47 @@ export function GraphView({
   useEffect(() => {
     layoutRef.current = layout;
   }, [layout]);
+
+  useEffect(() => {
+    if (spaceDir) {
+      setAttachmentContext({ spaceDir, notePath: '' });
+    }
+  }, [spaceDir]);
+
+  const expandedKey = useMemo(
+    () =>
+      (notes ?? [])
+        .filter((note) => note.expanded)
+        .map((note) => note.path)
+        .sort()
+        .join('\n'),
+    [notes],
+  );
+
+  useEffect(() => {
+    if (!expandedKey) {
+      return undefined;
+    }
+    let cancelled = false;
+    const paths = expandedKey.split('\n').filter(Boolean);
+    void Promise.all(
+      paths.map(async (path) => {
+        try {
+          const doc = await api.getNote(spaceId, path);
+          return [path, { content: doc.content, baseHash: doc.baseHash }] as const;
+        } catch {
+          return [path, { content: '', baseHash: '' }] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) {
+        setExpandedDocs(new Map(entries));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [expandedKey, spaceId, refreshToken, revision]);
 
   const applyViewport = useCallback((next: Viewport) => {
     viewportRef.current = next;
@@ -444,6 +549,11 @@ export function GraphView({
       return undefined;
     }
     const onWheel = (event: WheelEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-card-content]')) {
+        // Прокрутка содержимого развёрнутой карточки не должна менять масштаб полотна.
+        return;
+      }
       event.preventDefault();
       const rect = el.getBoundingClientRect();
       const screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
@@ -521,16 +631,7 @@ export function GraphView({
       const next = !note.expanded;
       setNotes((prev) =>
         prev
-          ? prev.map((item) =>
-              item.path === note.path
-                ? {
-                    ...item,
-                    expanded: next,
-                    width: next ? item.width : null,
-                    height: next ? item.height : null,
-                  }
-                : item,
-            )
+          ? prev.map((item) => (item.path === note.path ? { ...item, expanded: next } : item))
           : prev,
       );
       try {
@@ -875,7 +976,7 @@ export function GraphView({
     (direction: NavigateDirection) => {
       const current =
         selectionRef.current.size === 1 ? ([...selectionRef.current][0] ?? null) : null;
-      const next = findAdjacentCard(layoutRef.current.cards, current, direction);
+      const next = findAdjacentCard(layoutRef.current.cards, notesRef.current, current, direction);
       if (!next) {
         return;
       }
@@ -1034,11 +1135,84 @@ export function GraphView({
     [],
   );
 
+  const handleCardContentClick = useCallback(
+    async (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => {
+      const container = event.currentTarget;
+      const target = event.target as HTMLElement;
+      const checkbox = target.closest<HTMLInputElement>('.task-checkbox');
+      if (checkbox) {
+        event.stopPropagation();
+        const doc = expandedDocs.get(note.path);
+        if (!doc) {
+          return;
+        }
+        const checkboxes = Array.from(
+          container.querySelectorAll<HTMLInputElement>('.task-checkbox'),
+        );
+        const index = checkboxes.indexOf(checkbox);
+        const result = toggleTaskAtIndex(doc.content, index);
+        if (!result.changed) {
+          return;
+        }
+        try {
+          const saved = await api.saveNote(spaceId, note.path, result.text, doc.baseHash);
+          setExpandedDocs((prev) =>
+            new Map(prev).set(note.path, { content: result.text, baseHash: saved.baseHash }),
+          );
+          onChanged();
+        } catch (caught) {
+          onToast(errorMessage(caught));
+        }
+        return;
+      }
+      const wikilink = target.closest<HTMLElement>('.wikilink');
+      if (wikilink?.dataset.target) {
+        event.preventDefault();
+        event.stopPropagation();
+        const wanted = wikilink.dataset.target.trim().toLowerCase();
+        const found =
+          notesRef.current.find((item) => item.title.toLowerCase() === wanted) ??
+          notesRef.current.find((item) => item.title.toLowerCase().includes(wanted));
+        if (found) {
+          if (found.path !== note.path) {
+            openPath(found.path);
+          }
+        } else {
+          onToast(`Заметка «${wikilink.dataset.target}» не найдена`);
+        }
+        return;
+      }
+      const anchor = target.closest<HTMLAnchorElement>('a');
+      if (anchor) {
+        const href = anchor.getAttribute('href') ?? '';
+        if (href.startsWith('#')) {
+          event.preventDefault();
+          event.stopPropagation();
+          const id = decodeURIComponent(href.slice(1));
+          const targetEl = container.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+          targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        if (/^(https?:|mailto:)/i.test(href)) {
+          event.preventDefault();
+          event.stopPropagation();
+          void api.openUrl(href).catch((caught: unknown) => onToast(errorMessage(caught)));
+          return;
+        }
+      }
+    },
+    [expandedDocs, spaceId, onChanged, onToast, openPath],
+  );
+
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
     if (event.button !== 0) {
       return;
     }
     const target = event.target as HTMLElement;
+    if (target.closest('[data-card-content]')) {
+      event.stopPropagation();
+      return;
+    }
     if (target.closest('[data-no-drag]')) {
       return;
     }
@@ -1235,7 +1409,7 @@ export function GraphView({
           prev
             ? prev.map((item) =>
                 item.path === note.path
-                  ? { ...item, width: size.width, height: size.height }
+                  ? { ...item, expanded: true, width: size.width, height: size.height }
                   : item,
               )
             : prev,
@@ -1248,6 +1422,9 @@ export function GraphView({
         void (async () => {
           try {
             await api.setNoteSize(spaceId, note.path, size.width, size.height);
+            if (!note.expanded) {
+              await api.setNoteExpanded(spaceId, note.path, true);
+            }
           } catch (caught) {
             onToast(errorMessage(caught));
             void load();
@@ -1671,7 +1848,6 @@ export function GraphView({
     const zoom = viewport.zoom;
     const pinned = note.pinned;
     const lowDetail = zoom < 0.45;
-    const showExcerpt = !lowDetail && zoom >= 0.55;
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
     // чтобы содержимое подстраивалось под новые ширину и высоту.
     const customSize = note.width !== null || note.height !== null;
@@ -1702,7 +1878,7 @@ export function GraphView({
         style={style}
         onPointerDown={(event) => onCardPointerDown(event, note)}
         onDoubleClick={(event) => {
-          if ((event.target as HTMLElement).closest('[data-no-drag]')) {
+          if ((event.target as HTMLElement).closest('[data-no-drag], [data-card-content]')) {
             return;
           }
           openPath(path);
@@ -1718,7 +1894,7 @@ export function GraphView({
         }}
         className="absolute flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
-        <div className="flex items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
+        <div className="flex shrink-0 items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
           <h3
             className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
           >
@@ -1785,15 +1961,38 @@ export function GraphView({
         {lowDetail ? (
           <div className="flex-1" />
         ) : note.expanded ? (
-          <div className="mt-[0.35em] min-h-0 flex-1 overflow-hidden px-[0.95em] pb-[0.8em] font-mono text-[0.8em] leading-[1.55] break-words whitespace-pre-wrap text-muted">
-            {note.preview || 'Пустая заметка'}
-          </div>
-        ) : showExcerpt && note.excerpt ? (
-          <p
-            className={`${customSize ? '' : 'line-clamp-3 '}px-[0.95em] pt-[0.25em] pb-[0.8em] text-[0.85em] leading-[1.5] break-words text-muted`}
-          >
-            {note.excerpt}
-          </p>
+          <div
+            data-card-content
+            ref={(element) => {
+              if (element) {
+                hydrateAttachmentImages(element);
+                void renderMermaidDiagrams(element);
+              }
+            }}
+            onClick={(event) => void handleCardContentClick(event, note)}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.stopPropagation()}
+            className="graph-card-content md-rendered"
+            dangerouslySetInnerHTML={{
+              __html: renderCardMarkdown(
+                expandedDocs.get(path)?.content ?? 'Загрузка содержимого…',
+                true,
+              ),
+            }}
+          />
+        ) : note.markdownPreview || note.excerpt ? (
+          <div
+            data-card-content
+            ref={(element) => {
+              if (element) {
+                hydrateAttachmentImages(element);
+              }
+            }}
+            className="graph-card-content graph-card-compact md-rendered"
+            dangerouslySetInnerHTML={{
+              __html: renderCardMarkdown(note.markdownPreview || note.excerpt, false),
+            }}
+          />
         ) : (
           <div className="flex-1" />
         )}
