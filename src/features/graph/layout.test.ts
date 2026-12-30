@@ -210,6 +210,35 @@ describe('layoutGraph', () => {
     }
   });
 
+  it('reflows the next column and avoids overlaps when a card is resized and another expanded', () => {
+    const layout = layoutGraph([
+      note('Parent.md'),
+      note('First.md', { parent: 'Parent.md', order: 0, width: 520, height: 320 }),
+      note('Second.md', { parent: 'Parent.md', order: 1 }),
+      note('Child of first.md', { parent: 'First.md', order: 0 }),
+      note('Grandchild of parent.md', { parent: 'Parent.md', order: 2 }),
+    ]);
+    const parent = layout.cards.get('Parent.md')!;
+    const first = layout.cards.get('First.md')!;
+    const child = layout.cards.get('Child of first.md')!;
+    expect(first.x).toBeGreaterThan(parent.x + parent.width);
+    // Дочерняя колонка сдвинулась правее из-за увеличенной первой карточки.
+    expect(child.x).toBeGreaterThan(first.x + first.width);
+    const cards = [...layout.cards.values()];
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        const a = cards[i]!;
+        const b = cards[j]!;
+        const overlap =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
+      }
+    }
+  });
+
   it('returns an empty layout for no notes', () => {
     const layout = layoutGraph([]);
     expect(layout.cards.size).toBe(0);

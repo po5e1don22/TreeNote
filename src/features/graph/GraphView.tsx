@@ -1034,15 +1034,6 @@ export function GraphView({
     [],
   );
 
-  const canResizeCard = useCallback((path: string, rect: LayoutRect) => {
-    for (const [otherPath, other] of layoutRef.current.cards) {
-      if (otherPath !== path && rectsIntersect(rect, other)) {
-        return false;
-      }
-    }
-    return true;
-  }, []);
-
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
     if (event.button !== 0) {
       return;
@@ -1238,24 +1229,13 @@ export function GraphView({
         if (!moved && Math.hypot(dx, dy) < 2) {
           return;
         }
-        const nextSize = resizeCardRect(start, dx, dy);
-        if (
-          !canResizeCard(note.path, {
-            x: start.x,
-            y: start.y,
-            width: nextSize.width,
-            height: nextSize.height,
-          })
-        ) {
-          return;
-        }
         moved = true;
-        size = nextSize;
+        size = resizeCardRect(start, dx, dy);
         setNotes((prev) =>
           prev
             ? prev.map((item) =>
                 item.path === note.path
-                  ? { ...item, x: start.x, y: start.y, width: size.width, height: size.height }
+                  ? { ...item, width: size.width, height: size.height }
                   : item,
               )
             : prev,
@@ -1267,7 +1247,6 @@ export function GraphView({
         }
         void (async () => {
           try {
-            await api.setNotePositions(spaceId, [{ path: note.path, x: start.x, y: start.y }]);
             await api.setNoteSize(spaceId, note.path, size.width, size.height);
           } catch (caught) {
             onToast(errorMessage(caught));
