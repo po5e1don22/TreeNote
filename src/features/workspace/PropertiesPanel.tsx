@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 import {
   addFrontmatterProperty,
   formatPropertyValues,
   parseFrontmatter,
+  removeFrontmatter,
   removeFrontmatterProperty,
   setFrontmatterProperty,
   type FrontmatterProperty,
@@ -89,6 +90,9 @@ export function PropertiesPanel({
   const [adding, setAdding] = useState(false);
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (addRequest > 0) {
@@ -96,10 +100,29 @@ export function PropertiesPanel({
     }
   }, [addRequest]);
 
+  useEffect(() => {
+    if (!menu) {
+      return undefined;
+    }
+    const close = (event: MouseEvent | globalThis.MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) {
+        setMenu(null);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenu(null);
+      }
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menu]);
+
   if (!info.present && !adding) {
-    return null;
-  }
-  if (info.present && info.entries.length === 0 && !adding) {
     return null;
   }
 
@@ -149,8 +172,20 @@ export function PropertiesPanel({
     }
   };
 
+  const openMenu = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    const width = 210;
+    const height = 92;
+    setMenu({
+      x: Math.min(event.clientX, window.innerWidth - width - 8),
+      y: Math.min(event.clientY, window.innerHeight - height - 8),
+    });
+  };
+
   return (
     <section
+      ref={panelRef}
+      onContextMenu={openMenu}
       className="properties-panel shrink-0 border-b border-line bg-panel/20 px-5 py-2"
       aria-label="Свойства заметки"
     >
@@ -191,6 +226,11 @@ export function PropertiesPanel({
 
       {!collapsed && (
         <div className="mt-1.5 space-y-1">
+          {info.entries.length === 0 && !adding && (
+            <p className="px-1 py-1 text-xs text-muted/70">
+              Свойств пока нет — нажмите «Добавить» или кликните правой кнопкой по панели.
+            </p>
+          )}
           {info.entries.map((property) => (
             <div
               key={property.key}
@@ -307,6 +347,46 @@ export function PropertiesPanel({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {menu && (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="fixed z-50 min-w-[190px] rounded-xl border border-line bg-panel p-1 text-xs shadow-2xl"
+          style={{ left: menu.x, top: menu.y }}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              setMenu(null);
+              if (collapsed) {
+                onToggleCollapsed();
+              }
+              setAdding(true);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ink transition-colors hover:bg-line/40"
+          >
+            <Plus size={13} aria-hidden />
+            Добавить свойство
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              setMenu(null);
+              onChange(removeFrontmatter(content));
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-red-300 transition-colors hover:bg-red-500/15"
+          >
+            <Trash2 size={13} aria-hidden />
+            Удалить свойства
+          </button>
         </div>
       )}
     </section>

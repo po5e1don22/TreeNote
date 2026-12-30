@@ -338,3 +338,19 @@ export function removeFrontmatterProperty(content: string, key: string): string 
   }
   return content.slice(0, start) + content.slice(end);
 }
+
+/** Полностью удаляет блок frontmatter в начале заметки (панель свойств). */
+export function removeFrontmatter(content: string): string {
+  const range = findFrontmatter(content);
+  if (!range.present) {
+    return content;
+  }
+  let end = range.end;
+  if (content[end] === '\r') {
+    end += 1;
+  }
+  if (content[end] === '\n') {
+    end += 1;
+  }
+  return content.slice(end).replace(/^\n+/, '');
+}

@@ -844,8 +844,17 @@ function buildDecorations(state: EditorState): DecorationSet {
             }
             return false;
           }
+          let depth = 1;
+          for (let parent = node.node.parent; parent; parent = parent.parent) {
+            if (parent.name === 'Blockquote') {
+              depth += 1;
+            }
+          }
           for (let n = first; n <= last; n += 1) {
             addLine(doc.line(n).from, 'cm-blockquote');
+            if (depth > 1) {
+              addLine(doc.line(n).from, `cm-blockquote-depth-${Math.min(depth, 4)}`);
+            }
           }
         } else if (name === 'QuoteMark') {
           if (!active) {

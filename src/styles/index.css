@@ -1029,3 +1029,39 @@ html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
   max-width: 100%;
   vertical-align: middle;
 }
+
+/* Вложенные цитаты в Live Preview: несколько полос, как в режиме чтения */
+.cm-blockquote-depth-2 {
+  padding-left: 32px !important;
+  background-image: linear-gradient(var(--accent), var(--accent));
+  background-size: 2px 100%;
+  background-position: 16px 0;
+  background-repeat: no-repeat;
+}
+.cm-blockquote-depth-3 {
+  padding-left: 48px !important;
+  background-image:
+    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent));
+  background-size:
+    2px 100%,
+    2px 100%;
+  background-position:
+    16px 0,
+    32px 0;
+  background-repeat: no-repeat;
+}
+.cm-blockquote-depth-4 {
+  padding-left: 64px !important;
+  background-image:
+    linear-gradient(var(--accent), var(--accent)), linear-gradient(var(--accent), var(--accent)),
+    linear-gradient(var(--accent), var(--accent));
+  background-size:
+    2px 100%,
+    2px 100%,
+    2px 100%;
+  background-position:
+    16px 0,
+    32px 0,
+    48px 0;
+  background-repeat: no-repeat;
+}

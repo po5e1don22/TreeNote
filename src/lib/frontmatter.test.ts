@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addFrontmatterProperty,
   parseFrontmatter,
+  removeFrontmatter,
   removeFrontmatterProperty,
   setFrontmatterProperty,
 } from './frontmatter';
@@ -52,5 +53,11 @@ describe('frontmatter', () => {
 
     const created = addFrontmatterProperty('# Заметка', 'tags', ['тег'], 'tags');
     expect(created.startsWith('---\ntags: ["тег"]\n---\n')).toBe(true);
+  });
+
+  it('removes the whole frontmatter block and keeps body', () => {
+    const content = '---\ntags: [a]\n---\n\n# Заголовок\nТекст';
+    expect(removeFrontmatter(content)).toBe('# Заголовок\nТекст');
+    expect(removeFrontmatter('# Без свойств')).toBe('# Без свойств');
   });
 });

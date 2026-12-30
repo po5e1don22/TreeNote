@@ -282,6 +282,33 @@ export function MarkdownEditor({
               if (event.isComposing) {
                 return false;
               }
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey
+              ) {
+                const selection = view.state.selection.main;
+                const firstLine = view.state.doc.line(1);
+                const docText = view.state.doc.toString();
+                if (
+                  selection.empty &&
+                  view.state.doc.lineAt(selection.head).number === 1 &&
+                  firstLine.text.trim() === '---' &&
+                  !parseFrontmatter(docText).present
+                ) {
+                  // Как в Obsidian: «---» + Enter в самом начале создаёт блок свойств.
+                  event.preventDefault();
+                  const rest = docText.slice(firstLine.to).replace(/^\r?\n/, '');
+                  const next = rest ? `---\n---\n\n${rest}` : '---\n---\n';
+                  view.dispatch({
+                    changes: { from: 0, to: view.state.doc.length, insert: next },
+                    selection: { anchor: rest ? 9 : 8 },
+                  });
+                  return true;
+                }
+              }
               const action = matchFormatShortcut(event);
               if (action) {
                 event.preventDefault();
