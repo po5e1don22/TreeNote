@@ -41,11 +41,7 @@ import { api } from '../../lib/api';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
-import {
-  extendMarkdownPrefix,
-  initialMarkdownPrefix,
-  markdownPrefixText,
-} from '../../lib/markdownChunks';
+import { buildMarkdownChunks } from '../../lib/markdownChunks';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { PALETTE, paletteColor, withAlpha } from '../../lib/palette';
 import { toggleTaskAtIndex } from '../../lib/tasks';
@@ -125,39 +121,28 @@ const GraphCardContent = memo(function GraphCardContent({
   const zoomRef = useRef(zoom);
   const worldScrollRef = useRef(0);
   const adjustingScrollRef = useRef(false);
-  const initial = useMemo(() => initialMarkdownPrefix(source), [source]);
-  const totalLines = useMemo(() => source.split('\n').length, [source]);
-  const [windowState, setWindowState] = useState<{ source: string; endLine: number }>(() => ({
-    source,
-    endLine: compact ? totalLines : initial.endLine,
-  }));
-  const activeEnd = compact
-    ? totalLines
-    : windowState.source === source
-      ? windowState.endLine
-      : initial.endLine;
-  const done = compact || activeEnd >= totalLines;
-  const prefix = useMemo(
-    () => (compact ? source : markdownPrefixText(source, activeEnd)),
-    [compact, source, activeEnd],
+  const [chunkCount, setChunkCount] = useState(1);
+  const built = useMemo(
+    () =>
+      compact
+        ? { chunks: [source], endLine: 0, done: true }
+        : buildMarkdownChunks(source, chunkCount),
+    [compact, source, chunkCount],
   );
-  const html = useMemo(
-    () => renderCardMarkdown(prefix, linkTitles, linkTitlesKey),
-    [prefix, linkTitles, linkTitlesKey],
+  const done = built.done;
+  const chunkHtml = useMemo(
+    () => built.chunks.map((text) => renderCardMarkdown(text, linkTitles, linkTitlesKey)),
+    [built.chunks, linkTitles, linkTitlesKey],
   );
 
   const loadMore = useCallback(() => {
-    if (compact || activeEnd >= totalLines) {
-      return;
-    }
-    const next = extendMarkdownPrefix(source, activeEnd);
-    if (next.endLine <= activeEnd) {
+    if (compact || done) {
       return;
     }
     const element = ref.current;
     pendingScrollRef.current = element ? element.scrollTop : null;
-    setWindowState({ source, endLine: next.endLine });
-  }, [compact, activeEnd, totalLines, source]);
+    setChunkCount((count) => count + 1);
+  }, [compact, done]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -172,8 +157,13 @@ const GraphCardContent = memo(function GraphCardContent({
       element.scrollTop = pendingScrollRef.current;
       worldScrollRef.current = pendingScrollRef.current / zoomRef.current;
       pendingScrollRef.current = null;
+    } else if (!compact) {
+      // После перерисовки изменённого фрагмента (например, чекбокса) не прыгаем вверх.
+      adjustingScrollRef.current = true;
+      element.scrollTop = worldScrollRef.current * zoomRef.current;
+      adjustingScrollRef.current = false;
     }
-  }, [html, compact]);
+  }, [chunkHtml, compact]);
 
   // При зуме сохраняем позицию прокрутки в мировых координатах, чтобы текст
   // не «уезжал» и не продолжал скроллиться вместе с изменением масштаба.
@@ -197,12 +187,12 @@ const GraphCardContent = memo(function GraphCardContent({
       return undefined;
     }
     const element = ref.current;
-    if (!element || element.scrollHeight > element.clientHeight + 80) {
+    if (!element || element.scrollHeight > element.clientHeight + 80 * zoomRef.current) {
       return undefined;
     }
     const frame = requestAnimationFrame(() => loadMore());
     return () => cancelAnimationFrame(frame);
-  }, [compact, done, html, loadMore]);
+  }, [compact, done, chunkHtml, loadMore]);
 
   const onScroll = (event: ReactUIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
@@ -224,8 +214,11 @@ const GraphCardContent = memo(function GraphCardContent({
       onClick={(event) => onClick(event, note)}
       onScroll={onScroll}
       className={`graph-card-content md-rendered${compact ? ' graph-card-compact' : ''}`}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    >
+      {chunkHtml.map((html, index) => (
+        <div key={index} className="graph-card-chunk" dangerouslySetInnerHTML={{ __html: html }} />
+      ))}
+    </div>
   );
 });
 
@@ -454,7 +447,6 @@ export function GraphView({
   const [groups, setGroups] = useState<GroupMeta[]>([]);
   const [links, setLinks] = useState<LinkInfo[]>([]);
   const [viewport, setViewport] = useState<Viewport>({ zoom: 1, panX: 0, panY: 0 });
-  const [layoutZoom, setLayoutZoom] = useState(1);
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [focusBranchPath, setFocusBranchPath] = useState<string | null>(null);
@@ -557,12 +549,9 @@ export function GraphView({
     };
   }, [expandedKey, spaceId, refreshToken, revision]);
 
-  const applyViewport = useCallback((next: Viewport, options?: { transient?: boolean }) => {
+  const applyViewport = useCallback((next: Viewport) => {
     viewportRef.current = next;
     setViewport(next);
-    if (!options?.transient) {
-      setLayoutZoom(next.zoom);
-    }
   }, []);
 
   const applySelection = useCallback((next: Set<string>) => {
@@ -677,7 +666,6 @@ export function GraphView({
       return undefined;
     }
     let frame = 0;
-    let settleTimer = 0;
     let pendingFactor = 1;
     let pendingScreen = { x: 0, y: 0 };
     const flush = () => {
@@ -687,9 +675,7 @@ export function GraphView({
       }
       const factor = pendingFactor;
       pendingFactor = 1;
-      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, pendingScreen), {
-        transient: true,
-      });
+      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, pendingScreen));
     };
     const onWheel = (event: WheelEvent) => {
       const target = event.target as HTMLElement | null;
@@ -704,22 +690,12 @@ export function GraphView({
       if (!frame) {
         frame = requestAnimationFrame(flush);
       }
-      // Пока идёт жест зума, карточки масштабируются transform'ом без перекладки
-      // текста; после остановки фиксируем масштаб и перерисовываем текст чётко.
-      window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(() => {
-        settleTimer = 0;
-        setLayoutZoom(viewportRef.current.zoom);
-      }, 120);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       el.removeEventListener('wheel', onWheel);
       if (frame) {
         cancelAnimationFrame(frame);
-      }
-      if (settleTimer) {
-        window.clearTimeout(settleTimer);
       }
     };
   }, [applyViewport]);
@@ -2086,37 +2062,36 @@ export function GraphView({
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
     const pinned = note.pinned;
-    const lowDetail = layoutZoom < 0.45;
+    const lowDetail = zoom < 0.45;
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
     // чтобы содержимое подстраивалось под новые ширину и высоту.
     const customSize = note.width !== null || note.height !== null;
-    // Во время жеста зума карточка масштабируется transform'ом от последнего
-    // фиксированного масштаба (без перекладки и дрожания текста). После остановки
-    // layoutZoom догоняет зум и текст перерисовывается нативно и чётко.
-    const scale = zoom / layoutZoom;
+    const BASE = 2.5;
+    // Карточка всегда живёт в фиксированной раскладке с запасом разрешения BASE×.
+    // Зум только масштабирует её transform'ом вниз: перекладки, дрожания и сдвигов
+    // текста нет, а суперсэмплинг сохраняет чёткость.
     const style = {
-      left: card.x * zoom + viewport.panX,
-      top: card.y * zoom + viewport.panY,
-      width: card.width * layoutZoom,
-      height: card.height * layoutZoom,
-      fontSize: `${13.5 * layoutZoom}px`,
-      borderWidth: `${layoutZoom}px`,
-      borderRadius: `${12 * layoutZoom}px`,
-      '--card-scale': String(layoutZoom),
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      width: card.width * BASE,
+      height: card.height * BASE,
+      fontSize: `${13.5 * BASE}px`,
+      borderWidth: `${BASE}px`,
+      borderRadius: `${12 * BASE}px`,
+      '--card-scale': String(BASE),
+      transform: `translate(${card.x * zoom + viewport.panX}px, ${card.y * zoom + viewport.panY}px) scale(${zoom / BASE})`,
+      transformOrigin: 'top left',
       zIndex: isSelected ? 10 : 1,
     } as unknown as CSSProperties;
-    if (scale !== 1) {
-      style.transform = `scale(${scale})`;
-      style.transformOrigin = 'top left';
-    }
     if (color) {
       style.borderColor = color.hex;
       style.backgroundColor = withAlpha(color.hex, 0.08);
     }
     if (isSelected) {
-      style.boxShadow = `0 0 0 ${2 * layoutZoom}px var(--accent), 0 ${10 * layoutZoom}px ${24 * layoutZoom}px rgb(0 0 0 / 0.28)`;
+      style.boxShadow = `0 0 0 ${2 * BASE}px var(--accent), 0 ${10 * BASE}px ${24 * BASE}px rgb(0 0 0 / 0.28)`;
     } else if (color) {
-      style.boxShadow = `inset ${3 * layoutZoom}px 0 0 ${color.hex}, 0 ${10 * layoutZoom}px ${24 * layoutZoom}px rgb(0 0 0 / 0.2)`;
+      style.boxShadow = `inset ${3 * BASE}px 0 0 ${color.hex}, 0 ${10 * BASE}px ${24 * BASE}px rgb(0 0 0 / 0.2)`;
     }
     return (
       <div
@@ -2146,7 +2121,7 @@ export function GraphView({
           }
           setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
         }}
-        className="absolute flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
+        className="flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
         <div className="flex shrink-0 items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
           <h3
@@ -2221,7 +2196,7 @@ export function GraphView({
             compact={false}
             linkTitles={linkTitleList}
             linkTitlesKey={linkTitlesKey}
-            zoom={layoutZoom}
+            zoom={1}
             onClick={onCardContentClick}
           />
         ) : note.markdownPreview || note.excerpt ? (
@@ -2242,6 +2217,7 @@ export function GraphView({
             data-no-drag
             onPointerDown={(event) => startResizeCard(event, note)}
             title="Изменить размер карточки"
+            style={{ transform: `scale(${BASE / zoom})`, transformOrigin: 'bottom right' }}
             className="absolute right-0 bottom-0 flex size-4 cursor-nwse-resize items-end justify-end p-1"
           >
             <span className="block size-2 rounded-br-[3px] border-r-2 border-b-2 border-accent/80" />

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { extendMarkdownPrefix, initialMarkdownPrefix, markdownPrefixText } from './markdownChunks';
+import {
+  buildMarkdownChunks,
+  extendMarkdownPrefix,
+  initialMarkdownPrefix,
+  markdownPrefixText,
+} from './markdownChunks';
 
 describe('markdownChunks', () => {
   it('renders only the first chunk of a long note', () => {
@@ -21,6 +26,17 @@ describe('markdownChunks', () => {
     }
     expect(current.done).toBe(true);
     expect(current.text).toBe(source);
+  });
+
+  it('builds independently renderable chunks that cover the loaded prefix', () => {
+    const source = Array.from({ length: 120 }, (_, index) => `Строка ${index}`).join('\n');
+    const first = buildMarkdownChunks(source, 1);
+    expect(first.done).toBe(false);
+    expect(first.chunks).toHaveLength(1);
+    const two = buildMarkdownChunks(source, 2);
+    expect(two.chunks).toHaveLength(2);
+    expect(two.chunks.join('\n')).toBe(first.chunks[0] + '\n' + two.chunks[1]);
+    expect(two.endLine).toBeGreaterThan(first.endLine);
   });
 
   it('does not split fenced code blocks or callout lines at a chunk boundary', () => {

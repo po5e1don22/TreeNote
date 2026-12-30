@@ -93,3 +93,35 @@ export function markdownPrefixText(source: string, endLine: number): string {
   }
   return source.split('\n').slice(0, endLine).join('\n');
 }
+
+export interface MarkdownChunkSet {
+  chunks: string[];
+  endLine: number;
+  done: boolean;
+}
+
+/** Собирает первые count фрагментов заметки на безопасных границах блоков. */
+export function buildMarkdownChunks(source: string, count: number): MarkdownChunkSet {
+  if (!source) {
+    return { chunks: [], endLine: 0, done: true };
+  }
+  const lines = source.split('\n');
+  const chunks: string[] = [];
+  let previousEnd = 0;
+  let endLine = 0;
+  let done = false;
+  const total = Math.max(1, count);
+  for (let index = 0; index < total; index += 1) {
+    const prefix =
+      index === 0 ? initialMarkdownPrefix(source) : extendMarkdownPrefix(source, endLine);
+    const text = lines.slice(previousEnd, prefix.endLine).join('\n');
+    chunks.push(text);
+    previousEnd = prefix.endLine;
+    endLine = prefix.endLine;
+    done = prefix.done;
+    if (done) {
+      break;
+    }
+  }
+  return { chunks, endLine, done };
+}
