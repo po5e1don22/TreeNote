@@ -98,9 +98,9 @@ WebKit2GTK 4.1.
 | `npm run lint` | без ошибок и предупреждений |
 | `npm run format:check` | все файлы отформатированы |
 | `npm run typecheck` | без ошибок |
-| `npm test` | 36 тестов в 6 файлах (добавлены рендер Markdown и форматирование) |
+| `npm test` | 48 тестов в 8 файлах |
 | `npm run build` | production-сборка Vite успешна |
-| `cargo fmt --all -- --check`, `cargo clippy -D warnings`, `cargo test --workspace` | без замечаний; 30 тестов Rust |
+| `cargo fmt --all -- --check`, `cargo clippy -D warnings`, `cargo test --workspace` | без замечаний; 32 теста Rust |
 | `npm run desktop:build -- --no-bundle` | релизный бинарник собран |
 
 Что покрывают новые тесты:

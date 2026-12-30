@@ -565,6 +565,47 @@ async fn set_space_icon(
     .await
 }
 
+#[tauri::command]
+async fn import_attachment(
+    state: State<'_, AppState>,
+    space_id: String,
+    source_path: String,
+    copy: bool,
+) -> Result<AttachmentInfo, String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .import_attachment(&space_id, &source_path, copy)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn save_attachment_bytes(
+    state: State<'_, AppState>,
+    space_id: String,
+    file_name: String,
+    bytes: Vec<u8>,
+) -> Result<AttachmentInfo, String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .save_attachment_bytes(&space_id, &file_name, &bytes)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn cleanup_unused_attachments(
+    state: State<'_, AppState>,
+    space_id: String,
+) -> Result<usize, String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.cleanup_unused_attachments(&space_id)
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -626,7 +667,10 @@ pub fn run() {
             delete_group,
             get_settings,
             set_settings,
-            set_space_icon
+            set_space_icon,
+            import_attachment,
+            save_attachment_bytes,
+            cleanup_unused_attachments
         ])
         .run(tauri::generate_context!())
         .expect("не удалось запустить TreeNote");

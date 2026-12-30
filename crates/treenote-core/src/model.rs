@@ -341,3 +341,24 @@ pub struct TrashEntry {
     #[serde(default)]
     pub space_meta: Option<SpaceMeta>,
 }
+
+/// Результат импорта вложения в пространство.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    /// Имя файла вложения.
+    pub name: String,
+    /// Путь относительно папки пространства (`attachments/имя`) или абсолютный путь
+    /// для режима «подключить без копирования».
+    pub path: String,
+    /// Абсолютный путь к файлу на диске.
+    pub absolute_path: String,
+    /// Файл скопирован в `attachments/` пространства.
+    pub copied: bool,
+    /// Найден уже существующий файл с тем же содержимым (дедупликация SHA-256).
+    pub deduplicated: bool,
+    /// Размер файла в байтах.
+    pub size: u64,
+    /// Готовая Markdown-вставка для заметки.
+    pub markdown: String,
+}

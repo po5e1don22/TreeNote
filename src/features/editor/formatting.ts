@@ -10,7 +10,17 @@ export type FormatAction =
   | 'quote'
   | 'bullet-list'
   | 'ordered-list'
-  | 'task-list';
+  | 'task-list'
+  | 'highlight'
+  | 'link'
+  | 'wikilink'
+  | 'table'
+  | 'callout'
+  | 'divider'
+  | 'footnote'
+  | 'math-inline'
+  | 'math-block'
+  | 'mermaid';
 
 export interface TextEdit {
   text: string;
@@ -154,6 +164,63 @@ export function matchFormatShortcut(event: ShortcutEventLike): FormatAction | nu
   return null;
 }
 
+/** Вставляет блочный фрагмент: заменяет пустую строку или добавляет после текущей. */
+function insertBlock(
+  doc: string,
+  from: number,
+  to: number,
+  snippet: string,
+  select?: { from: number; to?: number },
+): TextEdit {
+  if (to > from) {
+    // Выделение заменяем блоком (с сохранением текста, если он передан в snippet).
+    const before = doc.slice(0, from);
+    const after = doc.slice(to);
+    const prefix = /\n\s*$/.test(before) || from === 0 ? '' : '\n';
+    const suffix = /^\s*(?:\n|$)/.test(after) ? '' : '\n';
+    const text = before + prefix + snippet + suffix + after;
+    const base = from + prefix.length;
+    return {
+      text,
+      from: base + (select?.from ?? 0),
+      to: base + (select?.to ?? select?.from ?? snippet.length),
+    };
+  }
+  const { start, end } = lineRange(doc, from, to);
+  const current = doc.slice(start, end);
+  const before = doc.slice(0, start);
+  const after = doc.slice(end);
+  if (current.trim() === '') {
+    const text = before + snippet + after;
+    const base = start;
+    return {
+      text,
+      from: base + (select?.from ?? 0),
+      to: base + (select?.to ?? select?.from ?? 0),
+    };
+  }
+  const insert = `\n${snippet}`;
+  const text = doc.slice(0, end) + insert + after;
+  const base = end + 1;
+  return {
+    text,
+    from: base + (select?.from ?? 0),
+    to: base + (select?.to ?? select?.from ?? 0),
+  };
+}
+
+/** Следующий свободный номер сноски в документе. */
+function nextFootnoteNumber(doc: string): number {
+  let max = 0;
+  for (const match of doc.matchAll(/\[\^(\d+)\]/g)) {
+    const n = Number(match[1]);
+    if (Number.isFinite(n) && n > max) {
+      max = n;
+    }
+  }
+  return max + 1;
+}
+
 /** Применяет действие форматирования к тексту и возвращает новый текст и выделение. */
 export function applyFormatToText(
   doc: string,
@@ -190,5 +257,74 @@ export function applyFormatToText(
       return toggleLinePrefix(doc, from, to, '- [ ] ', (line) =>
         /^\s*[-*+]\s+\[[ xX]\]\s+/.test(line),
       );
+    case 'highlight':
+      return wrapSelection(doc, from, to, '==');
+    case 'link': {
+      const selected = doc.slice(from, to);
+      const label = selected || 'текст';
+      const snippet = `[${label}](url)`;
+      if (selected) {
+        const base = from;
+        const text = doc.slice(0, from) + snippet + doc.slice(to);
+        const urlStart = base + label.length + 3;
+        return { text, from: urlStart, to: urlStart + 3 };
+      }
+      const text = doc.slice(0, from) + snippet + doc.slice(to);
+      return { text, from: from + 1, to: from + 1 + label.length };
+    }
+    case 'wikilink': {
+      const selected = doc.slice(from, to) || 'заметка';
+      const text = doc.slice(0, from) + `[[${selected}]]` + doc.slice(to);
+      return { text, from: from + 2, to: from + 2 + selected.length };
+    }
+    case 'table': {
+      const header = 'Столбец 1';
+      const snippet = `| ${header} | Столбец 2 |\n| --- | --- |\n|  |  |`;
+      return insertBlock(doc, from, to, snippet, { from: 2, to: 2 + header.length });
+    }
+    case 'callout': {
+      const body = doc.slice(from, to) || 'Текст';
+      const quoted = body
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n');
+      const header = '> [!note] Заголовок\n';
+      const snippet = `${header}${quoted}`;
+      const start = header.length + 2;
+      return insertBlock(doc, from, to, snippet, {
+        from: start,
+        to: start + body.length,
+      });
+    }
+    case 'divider':
+      return insertBlock(doc, from, to, '---');
+    case 'footnote': {
+      const n = nextFootnoteNumber(doc);
+      const marker = `[^${n}]`;
+      const def = `[^${n}]: `;
+      const needsGap =
+        doc.length === 0 ? '' : doc.endsWith('\n\n') ? '' : doc.endsWith('\n') ? '\n' : '\n\n';
+      const text = doc.slice(0, to) + marker + doc.slice(to) + needsGap + def;
+      const cursor = text.length;
+      return { text, from: cursor, to: cursor };
+    }
+    case 'math-inline':
+      return wrapSelection(doc, from, to, '$');
+    case 'math-block': {
+      const selected = doc.slice(from, to);
+      const snippet = selected ? `$$\n${selected}\n$$` : '$$\n\n$$';
+      return insertBlock(doc, from, to, snippet, {
+        from: 3,
+        to: selected ? 3 + selected.length : 3,
+      });
+    }
+    case 'mermaid': {
+      const diagram = 'graph TD\n  A[Начало] --> B[Конец]';
+      const snippet = `\`\`\`mermaid\n${diagram}\n\`\`\``;
+      return insertBlock(doc, from, to, snippet, {
+        from: 11,
+        to: 11 + diagram.length,
+      });
+    }
   }
 }

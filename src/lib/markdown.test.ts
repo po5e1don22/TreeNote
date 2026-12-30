@@ -51,6 +51,13 @@ describe('renderMarkdown', () => {
     expect(html).toContain('href="https://example.com"');
   });
 
+  it('renders image embeds and attachments as data-attachment', () => {
+    const html = renderMarkdown('![[схема.png|420]]\n\n![](attachments/фото.jpg)');
+    expect(html).toContain('data-attachment="схема.png"');
+    expect(html).toContain('width="420"');
+    expect(html).toContain('data-attachment="attachments/%D1%84%D0%BE%D1%82%D0%BE.jpg"');
+  });
+
   it('supports callout aliases and foldable callouts', () => {
     const html = renderMarkdown(
       '> [!hint]- Подсказка\n> Скрытый текст\n\n> [!danger] Опасно\n> Текст',

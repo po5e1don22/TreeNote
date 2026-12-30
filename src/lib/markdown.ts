@@ -96,7 +96,7 @@ const wikilinkRule: InlineRule = (state, silent) => {
   if (!silent) {
     const token = state.push('wikilink', 'span', 0);
     token.content = display;
-    token.meta = { target, embedded };
+    token.meta = { target, embedded, alias: (alias ?? '').trim() };
   }
   return true;
 };
@@ -375,9 +375,30 @@ function createRenderer(): MarkdownItInstance {
 
   md.renderer.rules.wikilink = (tokens, idx) => {
     const token = tokens[idx];
-    const meta = (token?.meta ?? {}) as { target?: string; embedded?: boolean };
+    const meta = (token?.meta ?? {}) as {
+      target?: string;
+      embedded?: boolean;
+      alias?: string;
+    };
+    const target = meta.target ?? '';
+    if (meta.embedded && /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target)) {
+      const alias = (meta.alias ?? '').trim();
+      const numeric = /^(\d+)(?:px)?$/i.exec(alias);
+      const width = numeric ? ` width="${numeric[1]}"` : '';
+      const alt = numeric ? target : alias || target;
+      return `<img class="md-embed" data-attachment="${escapeHtml(target)}" alt="${escapeHtml(alt)}"${width}>`;
+    }
     const cls = meta.embedded ? 'wikilink wikilink-embed' : 'wikilink';
-    return `<span class="${cls}" data-target="${escapeHtml(meta.target ?? '')}">${escapeHtml(token?.content ?? '')}</span>`;
+    return `<span class="${cls}" data-target="${escapeHtml(target)}">${escapeHtml(token?.content ?? '')}</span>`;
+  };
+  md.renderer.rules.image = (tokens, idx) => {
+    const token = tokens[idx];
+    const src = String(token?.attrGet('src') ?? '');
+    const alt = token?.content ?? '';
+    if (/^(https?:|data:|blob:)/i.test(src)) {
+      return `<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
+    }
+    return `<img class="md-embed" data-attachment="${escapeHtml(src)}" alt="${escapeHtml(alt)}">`;
   };
   md.renderer.rules.math_inline = (tokens, idx) => renderMath(tokens[idx]?.content ?? '', false);
   md.renderer.rules.math_block = (tokens, idx) =>

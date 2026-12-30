@@ -30,11 +30,13 @@ import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view
 import { GFM } from '@lezer/markdown';
 
 import { applyFormatToText, matchFormatShortcut, type FormatAction } from './formatting';
+import { parseFrontmatter } from '../../lib/frontmatter';
 import { livePreview } from './livePreview';
 import { extractWikilinkQuery, filterWikilinkTitles } from './wikilinkCompletion';
 
 export interface MarkdownEditorHandle {
   applyFormat: (action: FormatAction) => void;
+  insertText: (text: string) => void;
   focus: () => void;
 }
 
@@ -49,6 +51,8 @@ interface MarkdownEditorProps {
   onOpenWikilink?: (target: string) => void;
   /** Ctrl/Cmd+клик по обычной ссылке в Live Preview. */
   onOpenUrl?: (url: string) => void;
+  /** Вставка изображения из буфера обмена. */
+  onPasteImage?: (file: File) => void;
 }
 
 /** Источник автодополнения: после `[[` подсказывает заголовки заметок пространства. */
@@ -175,12 +179,14 @@ export function MarkdownEditor({
   linkTitles,
   onOpenWikilink,
   onOpenUrl,
+  onPasteImage,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   const onOpenWikilinkRef = useRef(onOpenWikilink);
   const onOpenUrlRef = useRef(onOpenUrl);
+  const onPasteImageRef = useRef(onPasteImage);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
 
@@ -194,6 +200,10 @@ export function MarkdownEditor({
   }, [onOpenWikilink, onOpenUrl]);
 
   useEffect(() => {
+    onPasteImageRef.current = onPasteImage;
+  }, [onPasteImage]);
+
+  useEffect(() => {
     titlesRef.current = linkTitles ?? [];
   }, [linkTitles]);
 
@@ -202,8 +212,14 @@ export function MarkdownEditor({
     if (!host) {
       return undefined;
     }
+    const initialDoc = initialValueRef.current;
+    const frontmatter = parseFrontmatter(initialDoc);
+    const bodyStart = frontmatter.present
+      ? initialDoc.indexOf('\n', frontmatter.end) + 1 || initialDoc.length
+      : 0;
     const state = EditorState.create({
-      doc: initialValueRef.current,
+      doc: initialDoc,
+      selection: bodyStart > 0 ? { anchor: bodyStart } : undefined,
       extensions: [
         history(),
         drawSelection(),
@@ -275,6 +291,25 @@ export function MarkdownEditor({
             },
           }),
         ),
+        EditorView.domEventHandlers({
+          paste(event) {
+            const items = event.clipboardData?.items;
+            if (!items) {
+              return false;
+            }
+            for (const item of Array.from(items)) {
+              if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) {
+                  event.preventDefault();
+                  onPasteImageRef.current?.(file);
+                  return true;
+                }
+              }
+            }
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
             onChangeRef.current(update.state.doc.toString());
@@ -292,6 +327,19 @@ export function MarkdownEditor({
           if (viewRef.current) {
             applyFormatAction(viewRef.current, action);
           }
+        },
+        insertText: (text) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          const { from, to } = view.state.selection.main;
+          view.dispatch({
+            changes: { from, to, insert: text },
+            selection: { anchor: from + text.length },
+            scrollIntoView: true,
+          });
+          view.focus();
         },
         focus: () => viewRef.current?.focus(),
       };

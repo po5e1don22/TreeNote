@@ -910,3 +910,76 @@ fn settings_and_space_icons_are_validated_and_persisted() {
     assert_eq!(reopened.settings(), midnight);
     assert_eq!(reopened.list_spaces()[0].icon.as_deref(), Some("book-open"));
 }
+
+#[test]
+fn attachments_copy_dedupe_link_without_copy_and_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = source_dir.path().join("Картинка.png");
+    fs::write(&source, b"fake-png-bytes").unwrap();
+    let source_path = source.display().to_string();
+
+    // Копирование в attachments/ с дедупликацией по SHA-256.
+    let first = vault
+        .import_attachment(&space.id, &source_path, true)
+        .unwrap();
+    assert!(first.copied);
+    assert!(!first.deduplicated);
+    assert_eq!(first.name, "Картинка.png");
+    assert_eq!(first.path, "attachments/Картинка.png");
+    assert!(first.markdown.contains("![[Картинка.png]]"));
+    assert!(dir.path().join("Inbox/attachments/Картинка.png").is_file());
+
+    let duplicate = vault
+        .import_attachment(&space.id, &source_path, true)
+        .unwrap();
+    assert!(duplicate.deduplicated);
+    assert_eq!(duplicate.name, first.name);
+
+    // Другое содержимое с тем же именем получает суффикс.
+    let other_source = source_dir.path().join("other").join("Картинка.png");
+    fs::create_dir_all(other_source.parent().unwrap()).unwrap();
+    fs::write(&other_source, b"different-bytes").unwrap();
+    let other = vault
+        .import_attachment(&space.id, &other_source.display().to_string(), true)
+        .unwrap();
+    assert_eq!(other.name, "Картинка-2.png");
+
+    // Подключение без копирования не создаёт файл в attachments/.
+    let linked_dir = tempfile::tempdir().unwrap();
+    let linked_file = linked_dir.path().join("linked image.png");
+    fs::write(&linked_file, b"linked-bytes").unwrap();
+    let linked = vault
+        .import_attachment(&space.id, &linked_file.display().to_string(), false)
+        .unwrap();
+    assert!(!linked.copied);
+    assert!(!linked.deduplicated);
+    assert!(linked.markdown.contains("linked%20image.png"));
+    assert_eq!(
+        fs::read_dir(dir.path().join("Inbox/attachments"))
+            .unwrap()
+            .count(),
+        2
+    );
+
+    // Байты из буфера обмена сохраняются как вложение.
+    let pasted = vault
+        .save_attachment_bytes(&space.id, "image.png", b"clipboard-image")
+        .unwrap();
+    assert!(pasted.copied);
+    assert_eq!(pasted.name, "image.png");
+
+    // Очистка неиспользуемых вложений: упомянутая в заметке остаётся.
+    let note = vault.create_note(&space.id, "Заметка", None).unwrap();
+    vault
+        .save_note(&space.id, &note.path, "Текст\n![[Картинка.png]]\n", None)
+        .unwrap();
+    let removed = vault.cleanup_unused_attachments(&space.id).unwrap();
+    assert_eq!(removed, 2);
+    assert!(dir.path().join("Inbox/attachments/Картинка.png").is_file());
+    assert!(!dir.path().join("Inbox/attachments/Картинка-2.png").exists());
+    assert!(!dir.path().join("Inbox/attachments/image.png").exists());
+}

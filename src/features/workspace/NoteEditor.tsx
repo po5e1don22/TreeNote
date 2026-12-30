@@ -11,6 +11,11 @@ import {
   Bold,
   BookOpen,
   Code,
+  Code2,
+  FunctionSquare,
+  Highlighter,
+  ImagePlus,
+  Link,
   Heading1,
   Heading2,
   Heading3,
@@ -20,17 +25,29 @@ import {
   List,
   ListChecks,
   ListOrdered,
+  MessageSquareQuote,
+  Minus,
   Pencil,
   Quote,
+  Sigma,
   Star,
   Strikethrough,
+  Superscript,
+  Table,
   Trash2,
+  Workflow,
 } from 'lucide-react';
 
+import { open } from '@tauri-apps/plugin-dialog';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
+
 import { ConfirmDialog, type ConfirmRequest } from '../../components/ConfirmDialog';
+import { Modal, primaryButtonClass, secondaryButtonClass } from '../../components/Modal';
 import { MarkdownEditor, type MarkdownEditorHandle } from '../editor/MarkdownEditor';
+import { PropertiesPanel } from './PropertiesPanel';
 import type { FormatAction } from '../editor/formatting';
 import { api } from '../../lib/api';
+import { hydrateAttachmentImages, setAttachmentContext } from '../../lib/attachments';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
@@ -58,18 +75,34 @@ const SAVE_CLASSES: Record<SaveState, string> = {
 
 const AUTOSAVE_DELAY_MS = 700;
 
-const TOOLBAR: Array<{ action: FormatAction; title: string; icon: typeof Bold }> = [
+const TOOLBAR: Array<{
+  action: FormatAction;
+  title: string;
+  icon: typeof Bold;
+  groupBreak?: boolean;
+}> = [
   { action: 'bold', title: 'Жирный (Ctrl+B)', icon: Bold },
   { action: 'italic', title: 'Курсив (Ctrl+I)', icon: Italic },
   { action: 'strike', title: 'Зачёркнутый (Ctrl+Shift+X)', icon: Strikethrough },
+  { action: 'highlight', title: 'Выделение ==текст==', icon: Highlighter },
   { action: 'inline-code', title: 'Код в строке', icon: Code },
-  { action: 'heading-1', title: 'Заголовок 1 (Ctrl+Alt+1)', icon: Heading1 },
+  { action: 'code-block', title: 'Блок кода', icon: Code2 },
+  { action: 'heading-1', title: 'Заголовок 1 (Ctrl+Alt+1)', icon: Heading1, groupBreak: true },
   { action: 'heading-2', title: 'Заголовок 2 (Ctrl+Alt+2)', icon: Heading2 },
   { action: 'heading-3', title: 'Заголовок 3 (Ctrl+Alt+3)', icon: Heading3 },
-  { action: 'quote', title: 'Цитата (Ctrl+Shift+Q)', icon: Quote },
+  { action: 'quote', title: 'Цитата (Ctrl+Shift+Q)', icon: Quote, groupBreak: true },
+  { action: 'callout', title: 'Callout-блок', icon: MessageSquareQuote },
   { action: 'bullet-list', title: 'Маркированный список (Ctrl+Shift+8)', icon: List },
   { action: 'ordered-list', title: 'Нумерованный список (Ctrl+Shift+7)', icon: ListOrdered },
   { action: 'task-list', title: 'Список задач (Ctrl+Shift+9)', icon: ListChecks },
+  { action: 'table', title: 'Таблица', icon: Table, groupBreak: true },
+  { action: 'divider', title: 'Горизонтальный разделитель', icon: Minus },
+  { action: 'link', title: 'Внешняя ссылка [текст](url)', icon: Link, groupBreak: true },
+  { action: 'wikilink', title: 'Вики-ссылка [[заметка]]', icon: Link2 },
+  { action: 'footnote', title: 'Сноска', icon: Superscript },
+  { action: 'math-inline', title: 'Формула в строке $…$', icon: Sigma, groupBreak: true },
+  { action: 'math-block', title: 'Блочная формула $$…$$', icon: FunctionSquare },
+  { action: 'mermaid', title: 'Диаграмма Mermaid', icon: Workflow },
 ];
 
 interface NoteEditorProps {
@@ -84,6 +117,9 @@ interface NoteEditorProps {
   onOpenNote: (spaceId: string, path: string) => void;
   onToast: (message: string) => void;
   onChanged: () => void;
+  spaceDir: string;
+  propertiesCollapsed: boolean;
+  onTogglePropertiesCollapsed: () => void;
 }
 
 /**
@@ -102,7 +138,11 @@ export function NoteEditor({
   onOpenNote,
   onToast,
   onChanged,
+  spaceDir,
+  propertiesCollapsed,
+  onTogglePropertiesCollapsed,
 }: NoteEditorProps) {
+  setAttachmentContext({ spaceDir, notePath: path });
   const [doc, setDoc] = useState<NoteDocument | null>(null);
   const [content, setContent] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
@@ -113,6 +153,10 @@ export function NoteEditor({
   const [noteIndex, setNoteIndex] = useState<Array<{ path: string; title: string }>>([]);
   const [showBacklinks, setShowBacklinks] = useState(true);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [attachmentChoice, setAttachmentChoice] = useState<{
+    path: string;
+    name: string;
+  } | null>(null);
 
   const docRef = useRef<NoteDocument | null>(null);
   const contentRef = useRef('');
@@ -469,6 +513,97 @@ export function NoteEditor({
     }
   }, [mode, content]);
 
+  useEffect(() => {
+    if (mode === 'read') {
+      hydrateAttachmentImages(readingRef.current);
+    }
+  }, [mode, content, spaceDir, path, content]);
+
+  const chooseAttachment = async (copy: boolean) => {
+    const choice = attachmentChoice;
+    setAttachmentChoice(null);
+    if (!choice) {
+      return;
+    }
+    try {
+      const info = await api.importAttachment(spaceId, choice.path, copy);
+      editorHandleRef.current?.insertText(info.markdown);
+      if (info.deduplicated) {
+        onToast('Такой файл уже есть в attachments — использовано существующее вложение');
+      }
+    } catch (caught) {
+      onToast(errorMessage(caught));
+    }
+  };
+
+  const pickAttachment = async () => {
+    try {
+      const selected = await open({ multiple: false, directory: false, title: 'Выбрать вложение' });
+      if (typeof selected === 'string') {
+        setAttachmentChoice({
+          path: selected,
+          name: selected.split(/[\\/]/).pop() || 'файл',
+        });
+      }
+    } catch (caught) {
+      onToast(errorMessage(caught));
+    }
+  };
+
+  const handlePasteImage = useCallback(
+    (file: File) => {
+      void (async () => {
+        try {
+          const buffer = await file.arrayBuffer();
+          const fallbackName = `image-${Date.now()}.png`;
+          const name = file.name && /\.\w+$/.test(file.name) ? file.name : fallbackName;
+          const info = await api.saveAttachmentBytes(
+            spaceId,
+            name,
+            Array.from(new Uint8Array(buffer)),
+          );
+          editorHandleRef.current?.insertText(info.markdown);
+        } catch (caught) {
+          onToast(errorMessage(caught));
+        }
+      })();
+    },
+    [spaceId, onToast],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type !== 'drop') {
+          return;
+        }
+        for (const filePath of event.payload.paths) {
+          void api
+            .importAttachment(spaceId, filePath, true)
+            .then((info) => {
+              editorHandleRef.current?.insertText(info.markdown);
+            })
+            .catch((caught: unknown) => onToast(errorMessage(caught)));
+        }
+      })
+      .then((stop) => {
+        if (cancelled) {
+          stop();
+        } else {
+          unlisten = stop;
+        }
+      })
+      .catch(() => {
+        // В браузере/без Tauri перетаскивание файлов недоступно.
+      });
+    return () => {
+      cancelled = true;
+      unlisten?.();
+    };
+  }, [spaceId, onToast]);
+
   const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     const wikilink = target.closest<HTMLElement>('.wikilink');
@@ -627,21 +762,41 @@ export function NoteEditor({
 
       {mode === 'edit' && (
         <div className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-line bg-panel/20 px-5 py-1">
-          {TOOLBAR.map(({ action, title, icon: Icon }) => (
-            <button
-              key={action}
-              type="button"
-              title={title}
-              aria-label={title}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => editorHandleRef.current?.applyFormat(action)}
-              className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
-            >
-              <Icon size={15} aria-hidden />
-            </button>
+          {TOOLBAR.map(({ action, title, icon: Icon, groupBreak }) => (
+            <span key={action} className="contents">
+              {groupBreak && <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line" />}
+              <button
+                type="button"
+                title={title}
+                aria-label={title}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => editorHandleRef.current?.applyFormat(action)}
+                className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+              >
+                <Icon size={15} aria-hidden />
+              </button>
+            </span>
           ))}
+          <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-line" />
+          <button
+            type="button"
+            title="Вложить файл или изображение"
+            aria-label="Вложить файл или изображение"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => void pickAttachment()}
+            className="rounded-md p-1.5 text-muted transition-colors hover:bg-line/50 hover:text-ink"
+          >
+            <ImagePlus size={15} aria-hidden />
+          </button>
         </div>
       )}
+
+      <PropertiesPanel
+        content={content}
+        onChange={handleContentChange}
+        collapsed={propertiesCollapsed}
+        onToggleCollapsed={onTogglePropertiesCollapsed}
+      />
 
       <div className="flex min-h-0 flex-1">
         <div ref={contentWrapRef} className="min-w-0 flex-1">
@@ -654,6 +809,7 @@ export function NoteEditor({
               linkTitles={noteIndex.filter((note) => note.path !== path).map((note) => note.title)}
               onOpenWikilink={openWikilink}
               onOpenUrl={(url) => void openExternalUrl(url)}
+              onPasteImage={handlePasteImage}
             />
           ) : (
             <div
@@ -693,6 +849,41 @@ export function NoteEditor({
           </aside>
         )}
       </div>
+
+      {attachmentChoice && (
+        <Modal title="Вложить файл" onClose={() => setAttachmentChoice(null)}>
+          <div className="space-y-4">
+            <p className="text-sm break-all text-muted">{attachmentChoice.name}</p>
+            <p className="text-xs leading-relaxed text-muted">
+              Скопировать файл в папку <code className="font-mono">attachments/</code> пространства
+              или подключить исходный файл без копирования?
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAttachmentChoice(null)}
+                className={secondaryButtonClass}
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => void chooseAttachment(false)}
+                className={secondaryButtonClass}
+              >
+                Без копирования
+              </button>
+              <button
+                type="button"
+                onClick={() => void chooseAttachment(true)}
+                className={primaryButtonClass}
+              >
+                Скопировать
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {confirm && <ConfirmDialog request={confirm} onClose={() => setConfirm(null)} />}
     </div>
