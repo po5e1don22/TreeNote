@@ -201,7 +201,7 @@ export function PropertiesPanel({
     <section
       ref={panelRef}
       onContextMenu={openMenu}
-      className="properties-panel shrink-0 border-b border-line bg-panel/20 px-5 py-2"
+      className="properties-panel"
       aria-label="Свойства заметки"
     >
       <div className="flex items-center gap-2">

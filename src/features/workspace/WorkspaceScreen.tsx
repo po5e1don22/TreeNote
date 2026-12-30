@@ -544,6 +544,9 @@ export function WorkspaceScreen({
       } else if (event.code === 'KeyW') {
         event.preventDefault();
         actionsRef.current.closeActiveTab();
+      } else if (event.code === 'Comma' && !event.shiftKey) {
+        event.preventDefault();
+        setSettingsOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -724,31 +727,11 @@ export function WorkspaceScreen({
           </button>
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/40 hover:text-ink"
-          >
-            <Command size={14} aria-hidden />
-            Команды
-            <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
-              Ctrl+P
-            </kbd>
-          </button>
-          <button
-            type="button"
             onClick={() => setTrashOpen(true)}
             className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/40 hover:text-ink"
           >
             <Trash2 size={15} aria-hidden />
             Корзина
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="Настройки"
-            aria-label="Настройки"
-            className="flex size-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line/40 hover:text-ink"
-          >
-            <Settings size={15} aria-hidden />
           </button>
           <ThemeToggle />
         </div>
@@ -793,20 +776,40 @@ export function WorkspaceScreen({
                 );
               })}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                updateSettings({
-                  ...settings,
-                  appearance: { ...settings.appearance, sidebarCollapsed: false },
-                })
-              }
-              title="Избранные заметки"
-              aria-label="Избранные заметки"
-              className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-accent"
-            >
-              <Star size={16} aria-hidden />
-            </button>
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    ...settings,
+                    appearance: { ...settings.appearance, sidebarCollapsed: false },
+                  })
+                }
+                title="Избранные заметки"
+                aria-label="Избранные заметки"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-accent"
+              >
+                <Star size={16} aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                title="Команды (Ctrl+P)"
+                aria-label="Команды (Ctrl+P)"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-ink"
+              >
+                <Command size={16} aria-hidden />
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                title="Настройки (Ctrl+,)"
+                aria-label="Настройки (Ctrl+,)"
+                className="flex size-9 items-center justify-center rounded-xl text-muted transition-colors hover:bg-line/40 hover:text-ink"
+              >
+                <Settings size={16} aria-hidden />
+              </button>
+            </div>
           </aside>
         ) : (
           <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/30">
@@ -945,8 +948,38 @@ export function WorkspaceScreen({
               )}
             </div>
 
-            <div className="border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
-              {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+            <div className="border-t border-line px-3 py-2">
+              <div className="flex flex-col gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  title="Команды (Ctrl+P)"
+                  aria-label="Команды (Ctrl+P)"
+                  className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <Command size={15} className="shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">Команды</span>
+                  <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
+                    Ctrl+P
+                  </kbd>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  title="Настройки (Ctrl+,)"
+                  aria-label="Настройки (Ctrl+,)"
+                  className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-xs text-muted transition-colors hover:bg-line/50 hover:text-ink"
+                >
+                  <Settings size={15} className="shrink-0" aria-hidden />
+                  <span className="flex-1 text-left">Настройки</span>
+                  <kbd className="rounded border border-line px-1 py-0.5 font-mono text-[10px]">
+                    Ctrl+,
+                  </kbd>
+                </button>
+              </div>
+              <div className="px-1 pt-1.5 font-mono text-[10px] text-muted">
+                {spaces.length} пр. · {spaces.reduce((sum, space) => sum + space.noteCount, 0)} зам.
+              </div>
             </div>
           </aside>
         )}

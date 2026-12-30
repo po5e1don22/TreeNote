@@ -1129,3 +1129,32 @@ html[data-code-style='obsidian'] .cm-code-header .code-copy-btn {
   background: var(--accent);
   color: var(--canvas);
 }
+
+/* Панель свойств как элемент самой заметки (скроллится вместе с текстом) */
+.properties-panel {
+  padding: 0 0 10px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+.cm-properties-host {
+  position: absolute;
+  top: 20px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  z-index: 4;
+}
+.cm-properties-host-inner {
+  width: 100%;
+  max-width: 860px;
+  padding: 0 32px 16px;
+  box-sizing: border-box;
+}
+html[data-centered-content='false'] .cm-properties-host-inner {
+  max-width: none;
+}
+.cm-properties-host .properties-panel {
+  margin-bottom: 0;
+}

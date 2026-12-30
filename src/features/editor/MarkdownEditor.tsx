@@ -47,6 +47,7 @@ export interface MarkdownEditorHandle {
   captureScrollAnchor: () => LineAnchor | null;
   scrollToAnchor: (anchor: LineAnchor) => void;
   selectRange: (from: number, to: number) => void;
+  setTopInset: (px: number) => void;
   focus: () => void;
 }
 
@@ -65,6 +66,8 @@ interface MarkdownEditorProps {
   onPasteImage?: (file: File) => void;
   /** Ctrl/Cmd+клик по тегу `#тег`. */
   onOpenTag?: (tag: string) => void;
+  /** Сообщает DOM-скроллер редактора (для встраивания панели свойств в поток заметки). */
+  onScrollerReady?: (scroller: HTMLElement) => void;
 }
 
 /** Источник автодополнения: после `[[` подсказывает заголовки заметок пространства. */
@@ -193,6 +196,7 @@ export function MarkdownEditor({
   onOpenUrl,
   onPasteImage,
   onOpenTag,
+  onScrollerReady,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -201,6 +205,7 @@ export function MarkdownEditor({
   const onOpenUrlRef = useRef(onOpenUrl);
   const onPasteImageRef = useRef(onPasteImage);
   const onOpenTagRef = useRef(onOpenTag);
+  const onScrollerReadyRef = useRef(onScrollerReady);
   const initialValueRef = useRef(value);
   const titlesRef = useRef<string[]>(linkTitles ?? []);
 
@@ -220,6 +225,10 @@ export function MarkdownEditor({
   useEffect(() => {
     onOpenTagRef.current = onOpenTag;
   }, [onOpenTag]);
+
+  useEffect(() => {
+    onScrollerReadyRef.current = onScrollerReady;
+  }, [onScrollerReady]);
 
   useEffect(() => {
     titlesRef.current = linkTitles ?? [];
@@ -375,6 +384,7 @@ export function MarkdownEditor({
     });
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
+    onScrollerReadyRef.current?.(view.scrollDOM);
     if (handleRef) {
       handleRef.current = {
         applyFormat: (action) => {
@@ -438,6 +448,14 @@ export function MarkdownEditor({
             selection: { anchor: start, head: end },
             effects: EditorView.scrollIntoView(start, { y: 'center' }),
           });
+        },
+        setTopInset: (px) => {
+          const view = viewRef.current;
+          if (!view) {
+            return;
+          }
+          view.contentDOM.style.paddingTop = `${20 + Math.max(0, px)}px`;
+          view.requestMeasure();
         },
         focus: () => viewRef.current?.focus(),
       };

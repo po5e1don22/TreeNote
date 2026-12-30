@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {
   useCallback,
   useEffect,
@@ -61,7 +62,7 @@ import { api } from '../../lib/api';
 import { hydrateAttachmentImages, setAttachmentContext } from '../../lib/attachments';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
-import { renderMarkdown } from '../../lib/markdown';
+import { renderMarkdown, stripFrontmatter } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { registerFlusher } from '../../lib/saveFlush';
 import type { NoteDocument } from '../../lib/types';
@@ -170,7 +171,7 @@ function highlightReadingSearch(container: HTMLElement | null, query: string): v
     if (!text || !text.toLowerCase().includes(needle)) {
       continue;
     }
-    if (node.parentElement?.closest('.mermaid-diagram')) {
+    if (node.parentElement?.closest('.mermaid-diagram, .properties-panel')) {
       continue;
     }
     nodes.push(node);
@@ -289,6 +290,8 @@ export function NoteEditor({
     name: string;
   } | null>(null);
   const [addPropertyRequest, setAddPropertyRequest] = useState(0);
+  const [editorScroller, setEditorScroller] = useState<HTMLElement | null>(null);
+  const [editPropertiesHost, setEditPropertiesHost] = useState<HTMLElement | null>(null);
   const [docSearchOpen, setDocSearchOpen] = useState(false);
   const [docSearchQuery, setDocSearchQuery] = useState('');
   const [docSearchIndex, setDocSearchIndex] = useState(0);
@@ -684,6 +687,43 @@ export function NoteEditor({
     }
   }, [mode]);
 
+  // Панель свойств в режиме редактирования живёт внутри области прокрутки редактора
+  // (как элемент заметки) и уезжает вверх при прокрутке.
+  useLayoutEffect(() => {
+    if (mode !== 'edit' || !editorScroller) {
+      setEditPropertiesHost(null);
+      return undefined;
+    }
+    const host = document.createElement('div');
+    host.className = 'cm-properties-host';
+    const inner = document.createElement('div');
+    inner.className = 'cm-properties-host-inner';
+    host.appendChild(inner);
+    editorScroller.appendChild(host);
+    setEditPropertiesHost(inner);
+    return () => {
+      host.remove();
+      setEditPropertiesHost(null);
+    };
+  }, [mode, editorScroller]);
+
+  useLayoutEffect(() => {
+    if (mode !== 'edit' || !editPropertiesHost) {
+      editorHandleRef.current?.setTopInset(0);
+      return undefined;
+    }
+    const applyInset = () => {
+      const height = editPropertiesHost.getBoundingClientRect().height;
+      editorHandleRef.current?.setTopInset(height > 0 ? height : 0);
+    };
+    applyInset();
+    const observer = new ResizeObserver(applyInset);
+    observer.observe(editPropertiesHost);
+    return () => {
+      observer.disconnect();
+    };
+  }, [mode, editPropertiesHost, propertiesCollapsed]);
+
   // Ctrl+B/I/… внутри редактируемой ячейки таблицы.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -705,7 +745,9 @@ export function NoteEditor({
     if (!docSearchOpen || !needle) {
       return [] as Array<[number, number]>;
     }
-    const haystack = content.toLowerCase();
+    const body = stripFrontmatter(content);
+    const base = content.length - body.length;
+    const haystack = body.toLowerCase();
     const matches: Array<[number, number]> = [];
     let position = 0;
     while (matches.length < 2000) {
@@ -713,7 +755,7 @@ export function NoteEditor({
       if (found === -1) {
         break;
       }
-      matches.push([found, found + needle.length]);
+      matches.push([base + found, base + found + needle.length]);
       position = found + Math.max(1, needle.length);
     }
     return matches;
@@ -1103,14 +1145,19 @@ export function NoteEditor({
         </div>
       )}
 
-      <PropertiesPanel
-        content={content}
-        onChange={handleContentChange}
-        collapsed={propertiesCollapsed}
-        onToggleCollapsed={onTogglePropertiesCollapsed}
-        addRequest={addPropertyRequest}
-        onOpenTag={onOpenTag}
-      />
+      {mode === 'edit' &&
+        editPropertiesHost &&
+        createPortal(
+          <PropertiesPanel
+            content={content}
+            onChange={handleContentChange}
+            collapsed={propertiesCollapsed}
+            onToggleCollapsed={onTogglePropertiesCollapsed}
+            addRequest={addPropertyRequest}
+            onOpenTag={onOpenTag}
+          />,
+          editPropertiesHost,
+        )}
 
       {docSearchOpen && (
         <div className="doc-search-bar flex shrink-0 items-center gap-2 border-b border-line bg-panel/30 px-5 py-1.5">
@@ -1189,15 +1236,27 @@ export function NoteEditor({
               onOpenUrl={(url) => void openExternalUrl(url)}
               onPasteImage={handlePasteImage}
               onOpenTag={onOpenTag}
+              onScrollerReady={setEditorScroller}
             />
           ) : (
             <div
               ref={readingRef}
               className="md-rendered h-full overflow-y-auto"
               onClick={(event) => void handleReadingClick(event)}
-              // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
-              dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
-            />
+            >
+              <PropertiesPanel
+                content={content}
+                onChange={handleContentChange}
+                collapsed={propertiesCollapsed}
+                onToggleCollapsed={onTogglePropertiesCollapsed}
+                addRequest={addPropertyRequest}
+                onOpenTag={onOpenTag}
+              />
+              <div
+                // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
+                dangerouslySetInnerHTML={{ __html: renderMarkdown(content) }}
+              />
+            </div>
           )}
         </div>
 
