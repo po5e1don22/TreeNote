@@ -299,6 +299,53 @@ describe('layoutGraph', () => {
     expect(first.y).toBeGreaterThanOrEqual(pinned.y + pinned.height + 26);
   });
 
+  it('pulls wikilink-connected trees next to each other without changing parent edges', () => {
+    const notes = [
+      note('Root A.md', { order: 0 }),
+      note('Child A.md', { parent: 'Root A.md', order: 0 }),
+      note('Root B.md', { order: 1 }),
+    ];
+    const layout = layoutGraph(notes, [
+      { source: 'Root A.md', target: 'Root B.md' },
+      { source: 'Child A.md', target: 'Root B.md' },
+    ]);
+    const rootA = layout.cards.get('Root A.md')!;
+    const rootB = layout.cards.get('Root B.md')!;
+    // Связанное дерево стоит рядом (следующая колонка), а не отдельным корнем внизу.
+    expect(rootB.x).toBeGreaterThan(rootA.x + rootA.width);
+    expect(rootB.depth).toBeGreaterThanOrEqual(1);
+    // Фактическая иерархия не изменилась: твёрдое ребро только A → Child A.
+    expect(layout.parentEdges).toEqual([{ source: 'Root A.md', target: 'Child A.md' }]);
+    const cards = [...layout.cards.values()];
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        const a = cards[i]!;
+        const b = cards[j]!;
+        const overlap =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
+      }
+    }
+  });
+
+  it('places a separately rooted wikilink target near the referencing note', () => {
+    const layout = layoutGraph(
+      [
+        note('Root.md', { order: 0 }),
+        note('Referencing.md', { parent: 'Root.md', order: 0 }),
+        note('Linked Root.md', { order: 1 }),
+      ],
+      [{ source: 'Referencing.md', target: 'Linked Root.md' }],
+    );
+    const referencing = layout.cards.get('Referencing.md')!;
+    const linked = layout.cards.get('Linked Root.md')!;
+    expect(linked.x).toBeGreaterThan(referencing.x + referencing.width);
+    expect(Math.abs(linked.y - referencing.y)).toBeLessThan(200);
+  });
+
   it('returns an empty layout for no notes', () => {
     const layout = layoutGraph([]);
     expect(layout.cards.size).toBe(0);

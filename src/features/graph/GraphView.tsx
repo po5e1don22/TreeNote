@@ -472,7 +472,7 @@ export function GraphView({
     return notes.filter((note) => visible.has(note.path));
   }, [notes, focusBranchPath]);
 
-  const layout = useMemo(() => layoutGraph(visibleNotes ?? []), [visibleNotes]);
+  const layout = useMemo(() => layoutGraph(visibleNotes ?? [], links), [visibleNotes, links]);
   const layoutRef = useRef(layout);
   const linkTitleList = useMemo(() => (notes ?? []).map((note) => note.title), [notes]);
   const linkTitlesKey = useMemo(
@@ -1026,14 +1026,18 @@ export function GraphView({
       if (el) {
         const rect = el.getBoundingClientRect();
         applyViewport(
-          fitViewport(layoutGraph(next).bounds, { width: rect.width, height: rect.height }, 90),
+          fitViewport(
+            layoutGraph(next, links).bounds,
+            { width: rect.width, height: rect.height },
+            90,
+          ),
         );
       }
       onChanged();
     } catch (caught) {
       onToast(errorMessage(caught));
     }
-  }, [spaceId, applyViewport, onChanged, onToast]);
+  }, [spaceId, applyViewport, onChanged, onToast, links]);
 
   const unpinAll = useCallback(async () => {
     try {
@@ -1049,14 +1053,18 @@ export function GraphView({
       if (el) {
         const rect = el.getBoundingClientRect();
         applyViewport(
-          fitViewport(layoutGraph(next).bounds, { width: rect.width, height: rect.height }, 90),
+          fitViewport(
+            layoutGraph(next, links).bounds,
+            { width: rect.width, height: rect.height },
+            90,
+          ),
         );
       }
       onChanged();
     } catch (caught) {
       onToast(errorMessage(caught));
     }
-  }, [spaceId, applyViewport, onChanged, onToast]);
+  }, [spaceId, applyViewport, onChanged, onToast, links]);
 
   const ensureCardVisible = useCallback(
     (path: string) => {
