@@ -3,6 +3,7 @@ import { syntaxTree } from '@codemirror/language';
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
 import { renderMarkdown } from '../../lib/markdown';
+import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 
@@ -95,6 +96,7 @@ class CodeBlockWidget extends WidgetType {
     const wrapper = document.createElement('div');
     wrapper.className = 'cm-live-widget cm-code-widget';
     wrapper.innerHTML = `<div class="md-rendered cm-code-preview">${renderMarkdown(this.source)}</div>`;
+    void renderMermaidDiagrams(wrapper);
     wrapper.addEventListener('mousedown', (event) => {
       const target = event.target as HTMLElement | null;
       const copyButton = target?.closest<HTMLElement>('[data-code-copy]');
@@ -419,6 +421,20 @@ function buildDecorations(state: EditorState): DecorationSet {
       addHide(line.from + start, labelStart);
       addHide(labelEnd, line.from + end);
       addMark(labelStart, labelEnd, embedded ? 'cm-image' : 'cm-link', attrs);
+    }
+
+    for (const match of line.text.matchAll(/<((?:https?:\/\/|mailto:)[^>\s]+)>/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (overlapsCode(start, end)) {
+        continue;
+      }
+      addHide(line.from + start, line.from + start + 1);
+      addHide(line.from + end - 1, line.from + end);
+      addMark(line.from + start + 1, line.from + end - 1, 'cm-link', {
+        'data-href': match[1] ?? '',
+        title: 'Двойной клик или Ctrl+клик — открыть ссылку',
+      });
     }
 
     if (!headingLines.has(n)) {

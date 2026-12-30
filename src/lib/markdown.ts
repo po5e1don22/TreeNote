@@ -1,6 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import type { MarkdownIt as MarkdownItInstance } from 'markdown-it';
 import hljs from 'highlight.js';
+import katex from 'katex';
+import footnote from 'markdown-it-footnote';
 
 import { normalizeCalloutType } from './callouts';
 import type Token from 'markdown-it/lib/token.mjs';
@@ -220,6 +222,126 @@ const calloutRule: CoreRule = (state) => {
   }
 };
 
+type BlockRule = Parameters<MarkdownItInstance['block']['ruler']['before']>[2];
+
+const mathInlineRule: InlineRule = (state, silent) => {
+  const start = state.pos;
+  if (state.src.charCodeAt(start) !== 0x24 || state.src.charCodeAt(start + 1) === 0x24) {
+    return false;
+  }
+  if (/\s/.test(state.src[start + 1] ?? '')) {
+    return false;
+  }
+  let end = start + 1;
+  while (end < state.src.length) {
+    const ch = state.src[end];
+    if (ch === '\n') {
+      return false;
+    }
+    if (ch === '$' && state.src[end - 1] !== '\\') {
+      break;
+    }
+    end += 1;
+  }
+  if (end >= state.src.length || end === start + 1) {
+    return false;
+  }
+  state.pos = end + 1;
+  if (!silent) {
+    const token = state.push('math_inline', 'math', 0);
+    token.content = state.src.slice(start + 1, end);
+  }
+  return true;
+};
+
+const mathBlockRule: BlockRule = (state, startLine, endLine, silent) => {
+  const pos = state.bMarks[startLine] + state.tShift[startLine];
+  const max = state.eMarks[startLine];
+  const firstLine = state.src.slice(pos, max).trim();
+  if (!firstLine.startsWith('$$')) {
+    return false;
+  }
+  if (silent) {
+    return true;
+  }
+  let content = '';
+  let nextLine = startLine;
+  if (firstLine.length > 2 && firstLine.endsWith('$$')) {
+    content = firstLine.slice(2, -2).trim();
+  } else {
+    let found = false;
+    for (nextLine = startLine + 1; nextLine < endLine; nextLine += 1) {
+      const lineStart = state.bMarks[nextLine] + state.tShift[nextLine];
+      const lineEnd = state.eMarks[nextLine];
+      const text = state.src.slice(lineStart, lineEnd);
+      if (text.trim() === '$$') {
+        found = true;
+        break;
+      }
+      content += (content ? '\n' : '') + text;
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  state.line = nextLine + 1;
+  const token = state.push('math_block', 'math', 0);
+  token.block = true;
+  token.content = content;
+  token.map = [startLine, state.line];
+  return true;
+};
+
+function stripComments(content: string): string {
+  const out: string[] = [];
+  let inFence = false;
+  let inComment = false;
+  for (const line of content.split('\n')) {
+    if (!inComment && /^\s*(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      out.push(line);
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      continue;
+    }
+    let result = '';
+    let index = 0;
+    while (index < line.length) {
+      if (inComment) {
+        const close = line.indexOf('%%', index);
+        if (close === -1) {
+          index = line.length;
+        } else {
+          inComment = false;
+          index = close + 2;
+        }
+      } else {
+        const open = line.indexOf('%%', index);
+        if (open === -1) {
+          result += line.slice(index);
+          index = line.length;
+        } else {
+          result += line.slice(index, open);
+          inComment = true;
+          index = open + 2;
+        }
+      }
+    }
+    out.push(result);
+  }
+  return out.join('\n');
+}
+
+function renderMath(content: string, displayMode: boolean): string {
+  try {
+    return katex.renderToString(content, { throwOnError: false, displayMode });
+  } catch {
+    return escapeHtml(content);
+  }
+}
+
 function createRenderer(): MarkdownItInstance {
   const md = new MarkdownIt({
     html: false,
@@ -233,6 +355,9 @@ function createRenderer(): MarkdownItInstance {
   md.inline.ruler.before('emphasis', 'tag', tagRule);
   md.core.ruler.before('inline', 'task_lists', taskListRule);
   md.core.ruler.before('inline', 'callouts', calloutRule);
+  md.inline.ruler.after('escape', 'math_inline', mathInlineRule);
+  md.block.ruler.before('fence', 'math_block', mathBlockRule);
+  md.use(footnote);
 
   md.renderer.rules.wikilink = (tokens, idx) => {
     const token = tokens[idx];
@@ -240,6 +365,9 @@ function createRenderer(): MarkdownItInstance {
     const cls = meta.embedded ? 'wikilink wikilink-embed' : 'wikilink';
     return `<span class="${cls}" data-target="${escapeHtml(meta.target ?? '')}">${escapeHtml(token?.content ?? '')}</span>`;
   };
+  md.renderer.rules.math_inline = (tokens, idx) => renderMath(tokens[idx]?.content ?? '', false);
+  md.renderer.rules.math_block = (tokens, idx) =>
+    `<div class="math-block">${renderMath(tokens[idx]?.content ?? '', true)}</div>\n`;
   md.renderer.rules.tag = (tokens, idx) => {
     return `<span class="tag">${escapeHtml(tokens[idx]?.content ?? '')}</span>`;
   };
@@ -250,6 +378,9 @@ function createRenderer(): MarkdownItInstance {
     }
     const info = md.utils.unescapeAll(token.info ?? '').trim();
     const language = (info.split(/\s+/)[0] ?? '').trim();
+    if (language.toLowerCase() === 'mermaid') {
+      return `<div class="mermaid-diagram">${escapeHtml(token.content)}</div>\n`;
+    }
     const highlighted = highlightCode(token.content, language);
     const label = escapeHtml(language || 'текст');
     const langClass = language ? `hljs language-${escapeHtml(language)}` : 'hljs';
@@ -300,7 +431,7 @@ const renderer = createRenderer();
 
 /** Рендерит Markdown заметки в безопасный HTML для режима чтения (сырой HTML отключён). */
 export function renderMarkdown(content: string): string {
-  return renderer.render(stripFrontmatter(content));
+  return renderer.render(stripComments(stripFrontmatter(content)));
 }
 
 export type { Token };

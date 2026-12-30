@@ -37,6 +37,20 @@ describe('renderMarkdown', () => {
     expect(html).toContain('callout-icon">!</span>');
   });
 
+  it('renders math, comments, footnotes, mermaid and autolinks', () => {
+    const html = renderMarkdown(
+      'Формула $E = mc^2$ и сноска[^1].\n\n$$\n\\int_0^1 x^2 dx\n$$\n\n%%скрытый комментарий%% видимый текст\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n<https://example.com>\n\n[^1]: Текст сноски.',
+    );
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('class="math-block"');
+    expect(html).not.toContain('скрытый комментарий');
+    expect(html).toContain('видимый текст');
+    expect(html).toContain('class="footnotes"');
+    expect(html).toContain('Текст сноски.');
+    expect(html).toContain('class="mermaid-diagram"');
+    expect(html).toContain('href="https://example.com"');
+  });
+
   it('supports callout aliases and foldable callouts', () => {
     const html = renderMarkdown(
       '> [!hint]- Подсказка\n> Скрытый текст\n\n> [!danger] Опасно\n> Текст',

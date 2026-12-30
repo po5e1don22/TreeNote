@@ -142,13 +142,12 @@
   color: var(--muted);
 }
 .cm-callout {
-  --callout-color: #6aa6e0;
-  background: color-mix(in srgb, var(--callout-color) 13%, transparent);
-  border-left: 3px solid var(--callout-color);
+  background: color-mix(in srgb, var(--callout-color, #6aa6e0) 13%, transparent);
+  border-left: 3px solid var(--callout-color, #6aa6e0);
 }
 .cm-callout-title {
   font-weight: 600;
-  color: var(--callout-color);
+  color: var(--callout-color, #6aa6e0);
 }
 .cm-hr {
   color: var(--muted);
@@ -159,12 +158,32 @@
   color: var(--accent);
 }
 .cm-task-checkbox {
-  width: 14px;
-  height: 14px;
-  accent-color: var(--accent);
-  vertical-align: -2px;
-  margin-right: 6px;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 1.05em;
+  height: 1.05em;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -0.18em;
+  margin: 0 0.5em 0 0;
+  padding: 0;
   cursor: pointer;
+  flex-shrink: 0;
+}
+.cm-task-checkbox:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.cm-task-checkbox:checked::after {
+  content: '✓';
+  color: #1d1a16;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1;
 }
 .cm-highlight {
   background: rgb(217 166 90 / 0.28);
@@ -302,14 +321,48 @@
 }
 .md-rendered li.task-item {
   list-style: none;
-  margin-left: -1.3em;
+  position: relative;
+  margin-left: -1.4em;
+  padding-left: 1.65em;
 }
-.md-rendered .task-checkbox {
-  width: 14px;
-  height: 14px;
-  accent-color: var(--accent);
-  vertical-align: -2px;
-  margin-right: 6px;
+.md-rendered li.task-item > .task-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  position: absolute;
+  left: 0;
+  top: 0.38em;
+  width: 1.05em;
+  height: 1.05em;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  cursor: default;
+}
+.md-rendered li.task-item > .task-checkbox:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.md-rendered li.task-item > .task-checkbox:checked::after {
+  content: '✓';
+  color: #1d1a16;
+  font-size: 0.78em;
+  font-weight: 700;
+  line-height: 1;
+}
+.md-rendered blockquote.callout > ul,
+.md-rendered blockquote.callout > ol,
+.md-rendered details.callout > ul,
+.md-rendered details.callout > ol {
+  margin: 0.25em 0 0;
+}
+.md-rendered blockquote.callout li,
+.md-rendered details.callout li {
+  margin: 0.15em 0;
 }
 .md-rendered a {
   color: var(--link-external);
@@ -330,9 +383,8 @@
 }
 .md-rendered blockquote.callout,
 .md-rendered details.callout {
-  --callout-color: #6aa6e0;
-  background: color-mix(in srgb, var(--callout-color) 13%, transparent);
-  border-left: 3px solid var(--callout-color);
+  background: color-mix(in srgb, var(--callout-color, #6aa6e0) 13%, transparent);
+  border-left: 3px solid var(--callout-color, #6aa6e0);
   border-radius: 0 10px 10px 0;
   padding: 7px 14px 8px;
   color: var(--ink);
@@ -357,7 +409,7 @@
   content: '▸';
   display: inline-block;
   margin-right: 0.4em;
-  color: var(--callout-color);
+  color: var(--callout-color, #6aa6e0);
   transition: transform 0.15s;
 }
 .md-rendered details.callout[open] > summary::before {
@@ -370,7 +422,7 @@
   margin: 0;
   font-weight: 600;
   line-height: 1.4;
-  color: var(--callout-color);
+  color: var(--callout-color, #6aa6e0);
 }
 .md-rendered details.callout > summary.callout-title {
   margin-bottom: 0;
@@ -382,7 +434,7 @@
   width: 1.35em;
   height: 1.35em;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--callout-color) 22%, transparent);
+  background: color-mix(in srgb, var(--callout-color, #6aa6e0) 22%, transparent);
   font-size: 0.78em;
   line-height: 1;
   flex-shrink: 0;
@@ -665,4 +717,45 @@ html[data-centered-content='true'] .md-rendered {
 }
 .cm-callout-widget a {
   cursor: pointer;
+}
+
+/* Математика, Mermaid, сноски */
+.md-rendered .math-block {
+  margin: 0.9em 0;
+  overflow-x: auto;
+  text-align: center;
+}
+.md-rendered .katex-display {
+  margin: 0;
+}
+.md-rendered .mermaid-diagram {
+  display: flex;
+  justify-content: center;
+  margin: 0.9em 0;
+  overflow-x: auto;
+}
+.md-rendered .mermaid-diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+.md-rendered .mermaid-error {
+  display: block;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  white-space: pre-wrap;
+}
+.md-rendered .footnotes {
+  margin-top: 1.5em;
+  padding-top: 0.8em;
+  border-top: 1px solid var(--line);
+  font-size: 0.86em;
+  color: var(--muted);
+}
+.md-rendered .footnotes-sep {
+  display: none;
+}
+.md-rendered sup a {
+  text-decoration: none;
+  color: var(--accent);
 }

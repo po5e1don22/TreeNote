@@ -34,6 +34,7 @@ import { api } from '../../lib/api';
 import { copyToClipboard } from '../../lib/clipboard';
 import { errorMessage } from '../../lib/format';
 import { renderMarkdown } from '../../lib/markdown';
+import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { registerFlusher } from '../../lib/saveFlush';
 import type { NoteDocument } from '../../lib/types';
 
@@ -124,6 +125,7 @@ export function NoteEditor({
   const pathRef = useRef(path);
   const spaceIdRef = useRef(spaceId);
   const editorHandleRef: MutableRefObject<MarkdownEditorHandle | null> = useRef(null);
+  const readingRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     pathRef.current = path;
@@ -426,6 +428,12 @@ export function NoteEditor({
     [onToast],
   );
 
+  useEffect(() => {
+    if (mode === 'read') {
+      void renderMermaidDiagrams(readingRef.current);
+    }
+  }, [mode, content]);
+
   const handleReadingClick = async (event: ReactMouseEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
     const wikilink = target.closest<HTMLElement>('.wikilink');
@@ -601,6 +609,7 @@ export function NoteEditor({
             />
           ) : (
             <div
+              ref={readingRef}
               className="md-rendered h-full overflow-y-auto"
               onClick={(event) => void handleReadingClick(event)}
               // markdown-it с html:false экранирует сырой HTML; правила для расширений добавляем сами
