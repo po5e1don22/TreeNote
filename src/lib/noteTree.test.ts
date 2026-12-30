@@ -16,6 +16,7 @@ function note(path: string, parent: string | null = null, order = 0): NoteSummar
     height: null,
     x: null,
     y: null,
+    pinned: false,
     groupId: null,
     favorite: false,
     excerpt: '',

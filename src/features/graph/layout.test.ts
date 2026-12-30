@@ -16,6 +16,7 @@ function note(path: string, overrides: Partial<NoteSummary> = {}): NoteSummary {
     height: null,
     x: null,
     y: null,
+    pinned: false,
     groupId: null,
     favorite: false,
     excerpt: '',
@@ -98,8 +99,9 @@ describe('layoutGraph', () => {
     expect(a.manual).toBe(true);
     expect([a.x, a.y]).toEqual([500, 250]);
     expect(b.manual).toBe(false);
-    expect(b.x).toBe(COMPACT_WIDTH + GAP_X);
-    expect(b.y).toBe(0);
+    // Дочерняя карточка сохраняет относительное положение поддерева от родителя.
+    expect(b.x).toBe(500 + COMPACT_WIDTH + GAP_X);
+    expect(b.y).toBe(250);
   });
 
   it('uses expanded and custom sizes, pushing siblings apart', () => {
@@ -133,6 +135,79 @@ describe('layoutGraph', () => {
     expect(new Set(layout.order).size).toBe(4);
     const depths = layout.order.map((path) => layout.cards.get(path)!.depth);
     expect(depths.every((depth) => depth >= 0)).toBe(true);
+  });
+
+  it('moves parent and descendants together and keeps children relative to a manual parent', () => {
+    const layout = layoutGraph([
+      note('A.md', { x: 600, y: 400, pinned: true }),
+      note('B.md', { parent: 'A.md' }),
+      note('C.md', { parent: 'B.md' }),
+    ]);
+    const a = layout.cards.get('A.md')!;
+    const b = layout.cards.get('B.md')!;
+    const c = layout.cards.get('C.md')!;
+    expect([a.x, a.y]).toEqual([600, 400]);
+    expect(b.x).toBeGreaterThan(a.x + a.width);
+    expect(b.y).toBe(400);
+    expect(c.x).toBeGreaterThan(b.x + b.width);
+    expect(c.y).toBe(400);
+  });
+
+  it('increases horizontal gap for a parent with many children', () => {
+    const notes = [note('Root.md')];
+    for (let i = 0; i < 12; i += 1) {
+      notes.push(note(`Child ${i}.md`, { parent: 'Root.md', order: i }));
+    }
+    const layout = layoutGraph(notes);
+    const root = layout.cards.get('Root.md')!;
+    const child = layout.cards.get('Child 0.md')!;
+    expect(child.x - (root.x + root.width)).toBeGreaterThan(GAP_X * 2);
+  });
+
+  it('avoids overlaps between automatic cards and manual obstacles', () => {
+    const notes = [
+      note('Root.md'),
+      note('Child 1.md', { parent: 'Root.md', order: 0 }),
+      note('Child 2.md', { parent: 'Root.md', order: 1 }),
+      // Ручная карточка поставлена прямо на место первой дочерней.
+      note('Moved.md', { x: COMPACT_WIDTH + GAP_X + 10, y: 5, pinned: true }),
+    ];
+    const layout = layoutGraph(notes);
+    const cards = [...layout.cards.values()];
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        const a = cards[i]!;
+        const b = cards[j]!;
+        const overlap =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
+      }
+    }
+  });
+
+  it('resolves overlaps in a long sibling column around a manual obstacle', () => {
+    const notes = [note('Root.md')];
+    for (let i = 0; i < 10; i += 1) {
+      notes.push(note(`Child ${i}.md`, { parent: 'Root.md', order: i }));
+    }
+    notes.push(note('Obstacle.md', { x: 280, y: 330, pinned: true }));
+    const layout = layoutGraph(notes);
+    const cards = [...layout.cards.values()];
+    for (let i = 0; i < cards.length; i += 1) {
+      for (let j = i + 1; j < cards.length; j += 1) {
+        const a = cards[i]!;
+        const b = cards[j]!;
+        const overlap =
+          a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+        expect(overlap, `${a.path} пересекает ${b.path}`).toBe(false);
+      }
+    }
   });
 
   it('returns an empty layout for no notes', () => {

@@ -370,6 +370,31 @@ async fn set_note_positions(
 }
 
 #[tauri::command]
+async fn set_note_pinned(
+    state: State<'_, AppState>,
+    space_id: String,
+    path: String,
+    pinned: bool,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend
+            .vault_mut()?
+            .set_note_pinned(&space_id, &path, pinned, x, y)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn reset_unpinned_layout(state: State<'_, AppState>, space_id: String) -> Result<(), String> {
+    with_backend(state, move |backend| {
+        backend.vault_mut()?.reset_unpinned_layout(&space_id)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn unpin_note(
     state: State<'_, AppState>,
     space_id: String,
@@ -853,6 +878,8 @@ pub fn run() {
             set_note_size,
             set_note_positions,
             unpin_note,
+            set_note_pinned,
+            reset_unpinned_layout,
             reset_layout,
             toggle_favorite,
             list_favorites,

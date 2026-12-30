@@ -1306,16 +1306,59 @@ impl Vault {
         Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
     }
 
-    /// Открепляет карточку: сбрасывает ручную позицию (карточка возвращается в авто-раскладку).
-    pub fn unpin_note(&mut self, space_id: &str, path: &str) -> Result<()> {
-        self.update_note_meta(space_id, path, |meta| {
-            meta.x = None;
-            meta.y = None;
-            Ok(())
-        })
+    /// Закрепляет или открепляет карточку. При закреплении сохраняется позиция x/y;
+    /// при откреплении ручная позиция сбрасывается и карточка возвращается в авто-раскладку.
+    pub fn set_note_pinned(
+        &mut self,
+        space_id: &str,
+        path: &str,
+        pinned: bool,
+        x: Option<f64>,
+        y: Option<f64>,
+    ) -> Result<()> {
+        if pinned {
+            let x = x.ok_or_else(|| CoreError::InvalidInput("не задана координата x".into()))?;
+            let y = y.ok_or_else(|| CoreError::InvalidInput("не задана координата y".into()))?;
+            validate_coordinate(x, "x")?;
+            validate_coordinate(y, "y")?;
+            self.update_note_meta(space_id, path, move |meta| {
+                meta.pinned = true;
+                meta.x = Some(x);
+                meta.y = Some(y);
+                Ok(())
+            })
+        } else {
+            self.update_note_meta(space_id, path, |meta| {
+                meta.pinned = false;
+                meta.x = None;
+                meta.y = None;
+                Ok(())
+            })
+        }
     }
 
-    /// Авто-раскладка: очищает ручные позиции карточек (группы и размеры остаются).
+    /// Открепляет карточку: сбрасывает ручную позицию (карточка возвращается в авто-раскладку).
+    pub fn unpin_note(&mut self, space_id: &str, path: &str) -> Result<()> {
+        self.set_note_pinned(space_id, path, false, None, None)
+    }
+
+    /// Авто-раскладка: очищает ручные позиции незакреплённых карточек (закреплённые остаются).
+    pub fn reset_unpinned_layout(&mut self, space_id: &str) -> Result<()> {
+        let idx = self.space_index(space_id)?;
+        {
+            let space = &mut self.spaces[idx];
+            for meta in space.notes.values_mut() {
+                if !meta.pinned {
+                    meta.x = None;
+                    meta.y = None;
+                }
+            }
+            space.updated_at = now_ms();
+        }
+        Self::write_space_meta(&self.meta_dir, &self.spaces[idx])
+    }
+
+    /// Полная авто-раскладка: снимает все закрепления и ручные позиции (группы и размеры остаются).
     pub fn reset_layout(&mut self, space_id: &str) -> Result<()> {
         let idx = self.space_index(space_id)?;
         {
@@ -1323,6 +1366,7 @@ impl Vault {
             for meta in space.notes.values_mut() {
                 meta.x = None;
                 meta.y = None;
+                meta.pinned = false;
             }
             space.updated_at = now_ms();
         }
@@ -1458,6 +1502,7 @@ impl Vault {
                     height: source_meta.height,
                     x: None,
                     y: None,
+                    pinned: false,
                     group_id: if group_exists {
                         source_meta.group_id.clone()
                     } else {
@@ -2192,6 +2237,7 @@ impl Vault {
             height: meta.height,
             x: meta.x,
             y: meta.y,
+            pinned: meta.pinned,
             group_id: meta.group_id,
             favorite: meta.favorite,
             excerpt: indexed

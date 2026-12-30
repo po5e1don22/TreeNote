@@ -10,8 +10,10 @@ export interface LayoutRect {
 export interface LayoutCard extends LayoutRect {
   path: string;
   depth: number;
-  /** Позиция задана вручную (перетаскиванием). */
+  /** Позиция задана вручную (перетаскиванием или закреплением). */
   manual: boolean;
+  /** Карточка явно закреплена пользователем. */
+  pinned: boolean;
 }
 
 export interface LayoutEdge {
@@ -35,6 +37,15 @@ export const EXPANDED_HEIGHT = 380;
 export const GAP_X = 92;
 export const GAP_Y = 26;
 export const ROOT_GAP = 72;
+export const MAX_FAN_GAP = 190;
+
+/** Горизонтальный зазор между колонками: больше при большом числе детей у родителя. */
+export function columnGapForChildren(childrenCount: number): number {
+  if (childrenCount <= 4) {
+    return GAP_X;
+  }
+  return GAP_X + Math.min(MAX_FAN_GAP, (childrenCount - 4) * 22);
+}
 
 /** Оценка высоты компактной карточки по заголовку и фрагменту. */
 export function estimateCompactHeight(note: Pick<NoteSummary, 'title' | 'excerpt'>): number {
@@ -188,32 +199,35 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
   for (const root of roots) {
     assignDepth(root, 0);
   }
+  const depthMaxChildren: number[] = [];
+  for (const note of visible) {
+    const depth = depthOf.get(note.path) ?? 0;
+    const count = visibleChildren.get(note.path)?.length ?? 0;
+    depthMaxChildren[depth] = Math.max(depthMaxChildren[depth] ?? 0, count);
+  }
   const columnX: number[] = [];
   for (let depth = 0; depth < columnWidths.length; depth += 1) {
-    columnX[depth] = depth === 0 ? 0 : columnX[depth - 1] + columnWidths[depth - 1] + GAP_X;
+    columnX[depth] =
+      depth === 0
+        ? 0
+        : columnX[depth - 1]! +
+          columnWidths[depth - 1]! +
+          columnGapForChildren(depthMaxChildren[depth - 1] ?? 0);
   }
 
-  const cards = new Map<string, LayoutCard>();
+  // 1. Базовая tidy-tree раскладка без учёта ручных позиций.
+  const basePositions = new Map<string, { x: number; y: number }>();
   const order: string[] = [];
   let cursorY = 0;
   const place = (note: NoteSummary, bandTop: number) => {
-    if (cards.has(note.path)) {
+    if (basePositions.has(note.path)) {
       return;
     }
     const depth = depthOf.get(note.path) ?? 0;
     const size = sizes.get(note.path) ?? { width: COMPACT_WIDTH, height: 100 };
     const subtree = subtreeHeights.get(note.path) ?? size.height;
     const autoY = bandTop + (subtree - size.height) / 2;
-    const manual = note.x !== null && note.y !== null;
-    cards.set(note.path, {
-      path: note.path,
-      depth,
-      manual,
-      x: manual ? (note.x as number) : columnX[depth],
-      y: manual ? (note.y as number) : autoY,
-      width: size.width,
-      height: size.height,
-    });
+    basePositions.set(note.path, { x: columnX[depth] ?? 0, y: autoY });
     order.push(note.path);
 
     const kids = visibleChildren.get(note.path) ?? [];
@@ -230,13 +244,139 @@ export function layoutGraph(notes: NoteSummary[]): GraphLayout {
     }
   };
   for (const root of roots) {
-    if (cards.has(root.path)) {
-      // Узел уже размещён как потомок другого корня (цикл в метаданных).
+    if (basePositions.has(root.path)) {
       continue;
     }
     const subtree = subtreeHeights.get(root.path) ?? 100;
     place(root, cursorY);
     cursorY += subtree + ROOT_GAP;
+  }
+
+  // 2. Ручные позиции: карточка остаётся на своём месте, а её поддерево
+  //    смещается вместе с ней, сохраняя относительную раскладку.
+  const visibleByPath = new Map(visible.map((note) => [note.path, note]));
+  const positions = new Map<string, { x: number; y: number }>();
+  const visit = (note: NoteSummary, shiftX: number, shiftY: number) => {
+    if (positions.has(note.path)) {
+      return;
+    }
+    const base = basePositions.get(note.path);
+    if (!base) {
+      return;
+    }
+    const manual = note.x !== null && note.y !== null;
+    const x = manual ? (note.x as number) : base.x + shiftX;
+    const y = manual ? (note.y as number) : base.y + shiftY;
+    positions.set(note.path, { x, y });
+    const nextShiftX = manual ? (note.x as number) - base.x : shiftX;
+    const nextShiftY = manual ? (note.y as number) - base.y : shiftY;
+    for (const child of visibleChildren.get(note.path) ?? []) {
+      visit(child, nextShiftX, nextShiftY);
+    }
+  };
+  for (const root of roots) {
+    visit(root, 0, 0);
+  }
+  for (const note of visible) {
+    visit(note, 0, 0);
+  }
+
+  // 3. Карточки не должны перекрывать друг друга: ручные позиции — препятствия,
+  //    автоматические карточки (и их поддеревья) сдвигаются, чтобы освободить место.
+  const manualPaths = new Set(
+    visible.filter((note) => note.x !== null && note.y !== null).map((note) => note.path),
+  );
+  const orderIndex = new Map(visible.map((note, index) => [note.path, index]));
+  const rectOf = (path: string): LayoutRect | null => {
+    const pos = positions.get(path);
+    const size = sizes.get(path);
+    if (!pos || !size) {
+      return null;
+    }
+    return { x: pos.x, y: pos.y, width: size.width, height: size.height };
+  };
+  const shiftAutoSubtree = (path: string, dy: number) => {
+    if (manualPaths.has(path)) {
+      return;
+    }
+    const pos = positions.get(path);
+    if (!pos) {
+      return;
+    }
+    pos.y += dy;
+    for (const child of visibleChildren.get(path) ?? []) {
+      shiftAutoSubtree(child.path, dy);
+    }
+  };
+  const rectsOverlap = (a: LayoutRect, b: LayoutRect) =>
+    a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
+
+  const visiblePaths = visible.map((note) => note.path);
+  for (let iteration = 0; iteration < 1000; iteration += 1) {
+    let moved = false;
+    for (let i = 0; i < visiblePaths.length && !moved; i += 1) {
+      const pathA = visiblePaths[i]!;
+      const rectA = rectOf(pathA);
+      if (!rectA) continue;
+      for (let j = i + 1; j < visiblePaths.length; j += 1) {
+        const pathB = visiblePaths[j]!;
+        const rectB = rectOf(pathB);
+        if (!rectB || !rectsOverlap(rectA, rectB)) {
+          continue;
+        }
+        const aManual = manualPaths.has(pathA);
+        const bManual = manualPaths.has(pathB);
+        if (aManual && bManual) {
+          continue;
+        }
+        let movePath = pathA;
+        let otherRect = rectB;
+        let autoRect = rectA;
+        if (aManual) {
+          movePath = pathB;
+          otherRect = rectA;
+          autoRect = rectB;
+        } else if (!bManual) {
+          const aBelow =
+            rectA.y > rectB.y ||
+            (rectA.y === rectB.y && (orderIndex.get(pathA) ?? 0) > (orderIndex.get(pathB) ?? 0));
+          if (!aBelow) {
+            movePath = pathB;
+            otherRect = rectA;
+            autoRect = rectB;
+          }
+        }
+        // Всегда сдвигаем автоматическую карточку вниз под препятствие: монотонное
+        // движение исключает осцилляцию между соседями сверху и снизу.
+        const dy = otherRect.y + otherRect.height + GAP_Y - autoRect.y;
+        shiftAutoSubtree(movePath, dy);
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) {
+      break;
+    }
+  }
+
+  const cards = new Map<string, LayoutCard>();
+  for (const path of order) {
+    const note = visibleByPath.get(path);
+    const pos = positions.get(path);
+    const size = sizes.get(path);
+    if (!note || !pos || !size) {
+      continue;
+    }
+    cards.set(path, {
+      path,
+      depth: depthOf.get(path) ?? 0,
+      manual: manualPaths.has(path),
+      pinned: note.pinned,
+      x: pos.x,
+      y: pos.y,
+      width: size.width,
+      height: size.height,
+    });
   }
 
   const parentEdges: LayoutEdge[] = [];

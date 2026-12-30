@@ -559,9 +559,9 @@ export function GraphView({
 
   const unpinNote = useCallback(
     async (note: NoteSummary) => {
-      patchNote(note.path, { x: null, y: null });
+      patchNote(note.path, { x: null, y: null, pinned: false });
       try {
-        await api.unpinNote(spaceId, note.path);
+        await api.setNotePinned(spaceId, note.path, false, null, null);
         onChanged();
       } catch (caught) {
         onToast(errorMessage(caught));
@@ -579,9 +579,9 @@ export function GraphView({
       }
       const x = card.x;
       const y = card.y;
-      patchNote(note.path, { x, y });
+      patchNote(note.path, { x, y, pinned: true });
       try {
-        await api.setNotePositions(spaceId, [{ path: note.path, x, y }]);
+        await api.setNotePinned(spaceId, note.path, true, x, y);
         onChanged();
       } catch (caught) {
         onToast(errorMessage(caught));
@@ -593,7 +593,7 @@ export function GraphView({
 
   const togglePin = useCallback(
     (note: NoteSummary) => {
-      if (note.x !== null && note.y !== null) {
+      if (note.pinned) {
         void unpinNote(note);
       } else {
         void pinNote(note);
@@ -796,22 +796,35 @@ export function GraphView({
   }, [spaceId, applySelection, onChanged, load, onToast]);
 
   // Авто-раскладка пересобирает незакреплённые карточки, сохраняя закреплённые.
-  const autoLayout = useCallback(() => {
-    const next = (notesRef.current ?? []).map((note) => ({ ...note }));
-    setNotes(next);
-    const el = containerRef.current;
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      applyViewport(
-        fitViewport(layoutGraph(next).bounds, { width: rect.width, height: rect.height }, 90),
+  const autoLayout = useCallback(async () => {
+    try {
+      await api.resetUnpinnedLayout(spaceId);
+      const next = (notesRef.current ?? []).map((note) =>
+        note.pinned ? { ...note } : { ...note, x: null, y: null },
       );
+      setNotes(next);
+      const el = containerRef.current;
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        applyViewport(
+          fitViewport(layoutGraph(next).bounds, { width: rect.width, height: rect.height }, 90),
+        );
+      }
+      onChanged();
+    } catch (caught) {
+      onToast(errorMessage(caught));
     }
-  }, [applyViewport]);
+  }, [spaceId, applyViewport, onChanged, onToast]);
 
   const unpinAll = useCallback(async () => {
     try {
       await api.resetLayout(spaceId);
-      const next = (notesRef.current ?? []).map((note) => ({ ...note, x: null, y: null }));
+      const next = (notesRef.current ?? []).map((note) => ({
+        ...note,
+        x: null,
+        y: null,
+        pinned: false,
+      }));
       setNotes(next);
       const el = containerRef.current;
       if (el) {
@@ -1002,6 +1015,34 @@ export function GraphView({
     setMenu({ kind: 'background', x: event.clientX, y: event.clientY });
   };
 
+  const canMoveRects = useCallback(
+    (startRects: Map<string, LayoutRect>, dx: number, dy: number) => {
+      const moving = new Set(startRects.keys());
+      for (const start of startRects.values()) {
+        const candidate: LayoutRect = { ...start, x: start.x + dx, y: start.y + dy };
+        for (const [otherPath, other] of layoutRef.current.cards) {
+          if (moving.has(otherPath)) {
+            continue;
+          }
+          if (rectsIntersect(candidate, other)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    },
+    [],
+  );
+
+  const canResizeCard = useCallback((path: string, rect: LayoutRect) => {
+    for (const [otherPath, other] of layoutRef.current.cards) {
+      if (otherPath !== path && rectsIntersect(rect, other)) {
+        return false;
+      }
+    }
+    return true;
+  }, []);
+
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
     if (event.button !== 0) {
       return;
@@ -1058,9 +1099,14 @@ export function GraphView({
         if (!moved && Math.hypot(totalX, totalY) < 4) {
           return;
         }
+        const nextDx = totalX / zoom;
+        const nextDy = totalY / zoom;
+        if (!canMoveRects(startRects, nextDx, nextDy)) {
+          return;
+        }
         moved = true;
-        dx = totalX / zoom;
-        dy = totalY / zoom;
+        dx = nextDx;
+        dy = nextDy;
         setNotes((prev) =>
           prev
             ? prev.map((item) => {
@@ -1192,8 +1238,19 @@ export function GraphView({
         if (!moved && Math.hypot(dx, dy) < 2) {
           return;
         }
+        const nextSize = resizeCardRect(start, dx, dy);
+        if (
+          !canResizeCard(note.path, {
+            x: start.x,
+            y: start.y,
+            width: nextSize.width,
+            height: nextSize.height,
+          })
+        ) {
+          return;
+        }
         moved = true;
-        size = resizeCardRect(start, dx, dy);
+        size = nextSize;
         setNotes((prev) =>
           prev
             ? prev.map((item) =>
@@ -1256,9 +1313,14 @@ export function GraphView({
         if (!moved && Math.hypot(totalX, totalY) < 3) {
           return;
         }
+        const nextDx = totalX / zoom;
+        const nextDy = totalY / zoom;
+        if (!canMoveRects(memberRects, nextDx, nextDy)) {
+          return;
+        }
         moved = true;
-        dx = totalX / zoom;
-        dy = totalY / zoom;
+        dx = nextDx;
+        dy = nextDy;
         setGroups((prev) =>
           prev.map((item) =>
             item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item,
@@ -1628,7 +1690,7 @@ export function GraphView({
     const hasChildren = childrenInfo.hasChildren(path);
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
-    const pinned = note.x !== null && note.y !== null;
+    const pinned = note.pinned;
     const lowDetail = zoom < 0.45;
     const showExcerpt = !lowDetail && zoom >= 0.55;
     // Карточка с ручным размером показывает текст целиком (без обрезки по строкам),
@@ -2270,14 +2332,12 @@ export function GraphView({
                       togglePin(menuNote);
                     }}
                   >
-                    {menuNote.x !== null && menuNote.y !== null ? (
+                    {menuNote.pinned ? (
                       <PinOff size={13} aria-hidden />
                     ) : (
                       <Pin size={13} aria-hidden />
                     )}
-                    {menuNote.x !== null && menuNote.y !== null
-                      ? 'Открепить карточку'
-                      : 'Закрепить карточку'}
+                    {menuNote.pinned ? 'Открепить карточку' : 'Закрепить карточку'}
                   </MenuItem>
                   <MenuItem
                     onClick={() => {
