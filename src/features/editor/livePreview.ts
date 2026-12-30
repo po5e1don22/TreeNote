@@ -2,7 +2,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 
 import { normalizeCalloutType } from '../../lib/callouts';
 import { copyToClipboard } from '../../lib/clipboard';
-import { renderMarkdown } from '../../lib/markdown';
+import { renderMarkdown, renderMathHtml } from '../../lib/markdown';
 import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { StateField, type EditorState, type Range } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
@@ -123,6 +123,73 @@ class CodeBlockWidget extends WidgetType {
     return wrapper;
   }
 
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class BlockHtmlWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(other: BlockHtmlWidget): boolean {
+    return other.html === this.html;
+  }
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = this.html;
+    return wrapper;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class InlineHtmlWidget extends WidgetType {
+  constructor(readonly html: string) {
+    super();
+  }
+  eq(other: InlineHtmlWidget): boolean {
+    return other.html === this.html;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement('span');
+    span.innerHTML = this.html;
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class HrWidget extends WidgetType {
+  eq(other: HrWidget): boolean {
+    return other instanceof HrWidget;
+  }
+  toDOM(): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-hr-widget';
+    wrapper.innerHTML = '<hr>';
+    return wrapper;
+  }
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+class FootnoteRefWidget extends WidgetType {
+  constructor(readonly id: string) {
+    super();
+  }
+  eq(other: FootnoteRefWidget): boolean {
+    return other.id === this.id;
+  }
+  toDOM(): HTMLElement {
+    const sup = document.createElement('sup');
+    sup.className = 'cm-footnote-ref';
+    sup.textContent = this.id;
+    return sup;
+  }
   ignoreEvent(): boolean {
     return true;
   }
@@ -280,9 +347,13 @@ function buildDecorations(state: EditorState): DecorationSet {
             }
           }
           if (anyCursor) {
-            // Курсор внутри блока — показываем исходный Markdown для редактирования.
+            // Курсор внутри блока: остаёмся в оформленном блоке, видны ограды ``` и подсветка.
             for (let n = first; n <= last; n += 1) {
               codeLines.add(n);
+              addLine(
+                doc.line(n).from,
+                n === first || n === last ? 'cm-codeblock cm-codeblock-fence' : 'cm-codeblock',
+              );
             }
             return false;
           }
@@ -343,7 +414,13 @@ function buildDecorations(state: EditorState): DecorationSet {
             addHide(node.from, end);
           }
         } else if (name === 'HorizontalRule') {
-          addLine(node.from, 'cm-hr');
+          if (lineActive(node.from)) {
+            addLine(node.from, 'cm-hr');
+          } else {
+            const line = doc.lineAt(node.from);
+            items.push(Decoration.replace({ widget: new HrWidget() }).range(line.from, line.to));
+          }
+          return false;
         } else if (name === 'ListMark') {
           items.push(mark('cm-listmark').range(node.from, node.to));
         } else if (name === 'TaskMarker') {
@@ -360,6 +437,47 @@ function buildDecorations(state: EditorState): DecorationSet {
         }
       },
     });
+  }
+
+  // Блочная математика $$ ... $$ (вне frontmatter и блоков кода).
+  for (let n = 1; n <= doc.lines; n += 1) {
+    if (frontmatterLines.has(n) || codeLines.has(n)) {
+      continue;
+    }
+    if (doc.line(n).text.trim() !== '$$') {
+      continue;
+    }
+    let close = 0;
+    for (let k = n + 1; k <= doc.lines; k += 1) {
+      if (doc.line(k).text.trim() === '$$') {
+        close = k;
+        break;
+      }
+    }
+    if (!close) {
+      continue;
+    }
+    let activeMath = false;
+    let body = '';
+    for (let k = n; k <= close; k += 1) {
+      codeLines.add(k);
+      if (cursorLines.has(k)) {
+        activeMath = true;
+      }
+      if (k > n && k < close) {
+        body += (body ? '\n' : '') + doc.line(k).text;
+      }
+    }
+    if (!activeMath) {
+      const html = `<div class="md-rendered cm-live-widget"><div class="math-block">${renderMathHtml(body, true)}</div></div>`;
+      items.push(
+        Decoration.replace({ block: true, widget: new BlockHtmlWidget(html) }).range(
+          doc.line(n).from,
+          doc.line(close).to,
+        ),
+      );
+    }
+    n = close;
   }
 
   // Расширения в духе Obsidian и обычные ссылки — по строкам вьюпорта.
@@ -385,6 +503,54 @@ function buildDecorations(state: EditorState): DecorationSet {
     }
     if (active) {
       continue;
+    }
+
+    // Комментарии %%...%%
+    for (const match of line.text.matchAll(/%%[^%\n]*%%/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (!overlapsCode(start, end)) {
+        addHide(line.from + start, line.from + end);
+      }
+    }
+    // Определения сносок: [^id]: текст
+    const fnDef = /^\[\^([^\]\s]+)\]:\s*/.exec(line.text);
+    if (fnDef) {
+      addLine(line.from, 'cm-footnote-def');
+      const markerLength = fnDef[0].length;
+      addHide(line.from, line.from + markerLength);
+      items.push(
+        Decoration.widget({ widget: new FootnoteRefWidget(fnDef[1] ?? ''), side: -1 }).range(
+          line.from,
+        ),
+      );
+    }
+    // Ссылки на сноски [^id]
+    for (const match of line.text.matchAll(/\[\^([^\]\n]+)\]/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if ((fnDef && start === 0) || overlapsCode(start, end)) {
+        continue;
+      }
+      items.push(
+        Decoration.replace({ widget: new FootnoteRefWidget(match[1] ?? '') }).range(
+          line.from + start,
+          line.from + end,
+        ),
+      );
+    }
+    // Инлайн-формулы $...$
+    for (const match of line.text.matchAll(/\$([^$\n]+)\$/g)) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (overlapsCode(start, end)) {
+        continue;
+      }
+      items.push(
+        Decoration.replace({
+          widget: new InlineHtmlWidget(renderMathHtml(match[1] ?? '', false)),
+        }).range(line.from + start, line.from + end),
+      );
     }
 
     for (const match of line.text.matchAll(/==([^=\n]+)==/g)) {
