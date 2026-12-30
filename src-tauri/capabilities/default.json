@@ -11,22 +11,6 @@
     "core:window:allow-set-title",
     "dialog:allow-open",
     "dialog:allow-save",
-    {
-      "identifier": "opener:allow-open-path",
-      "allow": [
-        {
-          "path": "**"
-        }
-      ]
-    },
-    "opener:allow-open-url",
-    {
-      "identifier": "opener:allow-reveal-item-in-dir",
-      "allow": [
-        {
-          "path": "**"
-        }
-      ]
-    }
+    "opener:allow-open-url"
   ]
 }

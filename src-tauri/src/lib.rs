@@ -709,6 +709,91 @@ async fn restore_backup(
     .await
 }
 
+/// Открывает папку или файл в системном файловом менеджере единообразно для всех кнопок.
+fn open_in_file_manager_blocking(path: &Path, create_dir: bool) -> Result<(), String> {
+    if create_dir && !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|e| format!("не удалось создать папку {}: {e}", path.display()))?;
+    }
+    if !path.exists() {
+        return Err(format!("путь не найден: {}", path.display()));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let directory = if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            path.parent().unwrap_or(path).to_path_buf()
+        };
+        let candidates = [
+            "dolphin",
+            "nautilus",
+            "thunar",
+            "nemo",
+            "caja",
+            "pcmanfm",
+            "pcmanfm-qt",
+        ];
+        for binary in candidates {
+            let mut command = std::process::Command::new(binary);
+            if path.is_file() && matches!(binary, "dolphin" | "nautilus") {
+                command.arg("--select").arg(path);
+            } else {
+                command.arg(&directory);
+            }
+            match command.spawn() {
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("не удалось открыть проводник ({binary}): {error}"));
+                }
+            }
+        }
+        std::process::Command::new("xdg-open")
+            .arg(&directory)
+            .spawn()
+            .map_err(|e| format!("не удалось открыть проводник: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = std::process::Command::new("explorer.exe");
+        if path.is_file() {
+            command.arg(format!("/select,{}", path.display()));
+        } else {
+            command.arg(path);
+        }
+        command
+            .spawn()
+            .map_err(|e| format!("не удалось открыть проводник: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = std::process::Command::new("open");
+        if path.is_file() {
+            command.arg("-R").arg(path);
+        } else {
+            command.arg(path);
+        }
+        command
+            .spawn()
+            .map_err(|e| format!("не удалось открыть Finder: {e}"))?;
+        return Ok(());
+    }
+    #[allow(unreachable_code)]
+    Err("открытие проводника не поддерживается на этой платформе".to_string())
+}
+
+#[tauri::command]
+async fn open_in_file_manager(path: String, create: Option<bool>) -> Result<(), String> {
+    run_blocking(move || {
+        open_in_file_manager_blocking(Path::new(&path), create.unwrap_or(false))
+            .map_err(CoreError::InvalidInput)
+    })
+    .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -778,6 +863,7 @@ pub fn run() {
             get_backup_directory,
             list_backups,
             delete_backup,
+            open_in_file_manager,
             import_attachment,
             save_attachment_bytes,
             cleanup_unused_attachments,

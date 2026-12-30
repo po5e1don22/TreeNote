@@ -778,7 +778,7 @@ function BackupSection({
 
   const openBackupDirectory = async () => {
     try {
-      await api.openPath(directory);
+      await api.openInFileManager(directory, true);
     } catch (caught) {
       setMessage(errorMessage(caught));
       setState('error');
@@ -787,7 +787,7 @@ function BackupSection({
 
   const revealEntry = async (path: string) => {
     try {
-      await api.revealPath(path);
+      await api.openInFileManager(path, false);
     } catch (caught) {
       setMessage(errorMessage(caught));
       setState('error');

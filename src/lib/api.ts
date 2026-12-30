@@ -1,9 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import {
-  openPath as openLocalPath,
-  openUrl as openExternalUrl,
-  revealItemInDir,
-} from '@tauri-apps/plugin-opener';
+import { openUrl as openExternalUrl } from '@tauri-apps/plugin-opener';
 
 import type {
   AppSettings,
@@ -141,8 +137,8 @@ export const api = {
   deleteBackup: (path: string) => invoke<void>('delete_backup', { path }),
   restoreBackup: (archivePath: string, targetDir: string | null = null) =>
     invoke<RestoredBackup>('restore_backup', { archivePath, targetDir }),
-  openPath: (path: string) => openLocalPath(path),
-  revealPath: (path: string) => revealItemInDir(path),
+  openInFileManager: (path: string, create = false) =>
+    invoke<void>('open_in_file_manager', { path, create }),
 
   /** Открывает внешнюю ссылку в системном браузере. */
   openUrl: (url: string) => openExternalUrl(url),
