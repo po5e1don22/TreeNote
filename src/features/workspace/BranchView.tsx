@@ -5,6 +5,7 @@ import { errorMessage } from '../../lib/format';
 import { orderNotesForDisplay } from '../../lib/noteTree';
 import { registerFlusher } from '../../lib/saveFlush';
 import { findNoteByWikilink } from '../../lib/wikilinks';
+import { createNoteNearSource } from '../graph/wikilinkPlacement';
 import type { NoteDocument, NoteSummary } from '../../lib/types';
 import { MarkdownEditor } from '../editor/MarkdownEditor';
 
@@ -289,7 +290,7 @@ function BranchNoteEditor({
               return;
             }
             try {
-              const created = await api.createNote(spaceId, title, null);
+              const created = await createNoteNearSource(spaceId, path, title);
               onChanged();
               if (created.path !== path) {
                 onOpenNote(created.path);

@@ -67,6 +67,7 @@ import { renderMermaidDiagrams } from '../../lib/mermaid';
 import { registerFlusher } from '../../lib/saveFlush';
 import { toggleTaskAtLine } from '../../lib/tasks';
 import { findNoteByWikilink } from '../../lib/wikilinks';
+import { createNoteNearSource } from '../graph/wikilinkPlacement';
 import type { NoteDocument } from '../../lib/types';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
@@ -622,7 +623,7 @@ export function NoteEditor({
         return;
       }
       try {
-        const created = await api.createNote(spaceId, title, null);
+        const created = await createNoteNearSource(spaceId, path, title);
         setNoteIndex((prev) => [
           ...prev.filter((item) => item.path !== created.path),
           { path: created.path, title: created.title },

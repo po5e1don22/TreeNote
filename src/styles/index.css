@@ -1219,21 +1219,16 @@ html[data-centered-content='false'] .cm-properties-host-inner {
   overflow-x: hidden;
   font-size: 0.88em;
   line-height: 1.55;
-  user-select: text;
+  cursor: pointer;
+  /* Текст в теле карточки не выделяется: клик открывает заметку, интерактивные
+     элементы (чекбоксы, ссылки, кнопка копирования) продолжают работать. */
+  user-select: none;
+  -webkit-user-select: none;
   overscroll-behavior: contain;
 }
 .graph-card-compact {
   overflow: hidden;
   padding-top: 2px;
-  user-select: none;
-}
-.graph-card-compact .wikilink,
-.graph-card-compact .task-checkbox,
-.graph-card-compact a,
-.graph-card-compact button,
-.graph-card-content pre,
-.graph-card-content code {
-  user-select: text;
 }
 .graph-card-content > :first-child {
   margin-top: 0;
@@ -1284,4 +1279,16 @@ html[data-centered-content='true'] .graph-card-content,
   margin-left: 0 !important;
   margin-right: 0 !important;
   text-align: left;
+}
+
+/* Кнопка копирования кода в карточке графа — фиксированного экранного размера. */
+.graph-card-content .code-block-header {
+  transform: none;
+}
+.graph-card-content .code-block-lang {
+  font-size: 10px;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 6px;
+  letter-spacing: 0.12em;
 }

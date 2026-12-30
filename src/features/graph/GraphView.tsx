@@ -1,6 +1,8 @@
 import {
+  memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -58,6 +60,7 @@ import {
 } from './geometry';
 import { layoutGraph, type LayoutRect } from './layout';
 import { findAdjacentCard, type NavigateDirection } from './navigation';
+import { createNoteNearSource } from './wikilinkPlacement';
 
 const CARD_MARKDOWN_CACHE = new Map<string, string>();
 let cardMarkdownTitlesKey = '';
@@ -87,6 +90,53 @@ function renderCardMarkdown(
   CARD_MARKDOWN_CACHE.set(source, html);
   return html;
 }
+
+interface GraphCardContentProps {
+  note: NoteSummary;
+  source: string;
+  compact: boolean;
+  linkTitles: readonly string[];
+  linkTitlesKey: string;
+  onClick: (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => void;
+}
+
+/**
+ * Тело карточки вынесено в memo-компонент: при зуме/панорамировании меняется только
+ * transform карточки, а HTML-содержимое и Mermaid/вложения не перерисовываются.
+ */
+const GraphCardContent = memo(function GraphCardContent({
+  note,
+  source,
+  compact,
+  linkTitles,
+  linkTitlesKey,
+  onClick,
+}: GraphCardContentProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const html = useMemo(
+    () => renderCardMarkdown(source, linkTitles, linkTitlesKey),
+    [source, linkTitles, linkTitlesKey],
+  );
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      return;
+    }
+    hydrateAttachmentImages(element);
+    if (!compact) {
+      void renderMermaidDiagrams(element);
+    }
+  }, [html, compact]);
+  return (
+    <div
+      ref={ref}
+      data-card-content
+      onClick={(event) => onClick(event, note)}
+      className={`graph-card-content md-rendered${compact ? ' graph-card-compact' : ''}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+});
 
 export interface GraphHandle {
   createNote: (parent: string | null) => void;
@@ -525,11 +575,24 @@ export function GraphView({
   }, [focusPath, notes, layout, focusNote, onFocusHandled]);
 
   // Колесо мыши — зум к курсору; нужен не-пассивный слушатель, чтобы отменить прокрутку страницы.
+  // Несколько wheel-событий за кадр объединяются в один rAF-пересчёт для плавного зума.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) {
       return undefined;
     }
+    let frame = 0;
+    let pendingFactor = 1;
+    let pendingScreen = { x: 0, y: 0 };
+    const flush = () => {
+      frame = 0;
+      if (pendingFactor === 1) {
+        return;
+      }
+      const factor = pendingFactor;
+      pendingFactor = 1;
+      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, pendingScreen));
+    };
     const onWheel = (event: WheelEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('[data-card-content]') && !target.closest('.graph-card-compact')) {
@@ -538,12 +601,19 @@ export function GraphView({
       }
       event.preventDefault();
       const rect = el.getBoundingClientRect();
-      const screen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      const factor = Math.exp(-event.deltaY * 0.0015);
-      applyViewport(zoomAt(viewportRef.current, viewportRef.current.zoom * factor, screen));
+      pendingScreen = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      pendingFactor *= Math.exp(-event.deltaY * 0.0015);
+      if (!frame) {
+        frame = requestAnimationFrame(flush);
+      }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (frame) {
+        cancelAnimationFrame(frame);
+      }
+    };
   }, [applyViewport]);
 
   // Закрытие контекстного меню.
@@ -1118,9 +1188,13 @@ export function GraphView({
   );
 
   const handleCardContentClick = useCallback(
-    async (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => {
+    async (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary): Promise<boolean> => {
       const container = event.currentTarget;
       const target = event.target as HTMLElement;
+      if (target.closest('summary')) {
+        // Сворачиваемый callout переключается нативно, без открытия заметки.
+        return true;
+      }
       const checkbox = target.closest<HTMLInputElement>('.task-checkbox');
       if (checkbox) {
         event.preventDefault();
@@ -1136,26 +1210,25 @@ export function GraphView({
           );
           const index = checkboxes.indexOf(checkbox);
           const result = toggleTaskAtIndex(doc.content, index);
-          if (!result.changed) {
-            return;
+          if (result.changed) {
+            setExpandedDocs((prev) =>
+              new Map(prev).set(note.path, { content: result.text, baseHash: doc!.baseHash }),
+            );
+            const previewToggle = toggleTaskAtIndex(note.markdownPreview, index);
+            if (previewToggle.changed) {
+              patchNote(note.path, { markdownPreview: previewToggle.text });
+            }
+            const saved = await api.saveNote(spaceId, note.path, result.text, doc.baseHash);
+            setExpandedDocs((prev) =>
+              new Map(prev).set(note.path, { content: result.text, baseHash: saved.baseHash }),
+            );
+            onChanged();
           }
-          setExpandedDocs((prev) =>
-            new Map(prev).set(note.path, { content: result.text, baseHash: doc!.baseHash }),
-          );
-          const previewToggle = toggleTaskAtIndex(note.markdownPreview, index);
-          if (previewToggle.changed) {
-            patchNote(note.path, { markdownPreview: previewToggle.text });
-          }
-          const saved = await api.saveNote(spaceId, note.path, result.text, doc.baseHash);
-          setExpandedDocs((prev) =>
-            new Map(prev).set(note.path, { content: result.text, baseHash: saved.baseHash }),
-          );
-          onChanged();
         } catch (caught) {
           onToast(errorMessage(caught));
           void load();
         }
-        return;
+        return true;
       }
       const copyButton = target.closest<HTMLElement>('[data-code-copy]');
       if (copyButton) {
@@ -1174,13 +1247,13 @@ export function GraphView({
             copyButton.textContent = original;
           }, 1500);
         });
-        return;
+        return true;
       }
       const wikilink = target.closest<HTMLElement>('.wikilink');
       if (wikilink) {
         const targetName = wikilink.dataset.target ?? '';
         if (!targetName.trim()) {
-          return;
+          return true;
         }
         event.preventDefault();
         event.stopPropagation();
@@ -1189,17 +1262,17 @@ export function GraphView({
           if (found.path !== note.path) {
             openPath(found.path);
           }
-          return;
+          return true;
         }
         try {
-          const created = await api.createNote(spaceId, targetName.trim(), null);
+          const created = await createNoteNearSource(spaceId, note.path, targetName.trim());
           onChanged();
           await load();
           openPath(created.path);
         } catch (caught) {
           onToast(errorMessage(caught));
         }
-        return;
+        return true;
       }
       const anchor = target.closest<HTMLAnchorElement>('a');
       if (anchor) {
@@ -1210,17 +1283,53 @@ export function GraphView({
           const id = decodeURIComponent(href.slice(1));
           const targetEl = container.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
           targetEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          return;
+          return true;
         }
         if (/^(https?:|mailto:)/i.test(href)) {
           event.preventDefault();
           event.stopPropagation();
           void api.openUrl(href).catch((caught: unknown) => onToast(errorMessage(caught)));
+          return true;
+        }
+        return true;
+      }
+      const button = target.closest('button');
+      if (button) {
+        // Кнопки внутри содержимого (например, сворачиваемые callout) не открывают заметку.
+        return true;
+      }
+      return false;
+    },
+    [expandedDocs, spaceId, onChanged, onToast, openPath, load, patchNote],
+  );
+
+  const onCardContentClick = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>, note: NoteSummary) => {
+      const container = event.currentTarget;
+      const target = event.target as HTMLElement;
+      if (target.closest('summary')) {
+        return;
+      }
+      // Клик по полосе прокрутки не должен открывать заметку.
+      if (target === container) {
+        const rect = container.getBoundingClientRect();
+        const x = event.clientX - rect.left;
+        const y = event.clientY - rect.top;
+        if (x >= container.clientWidth || y >= container.clientHeight) {
           return;
         }
       }
+      void (async () => {
+        const handled = await handleCardContentClick(event, note);
+        if (handled) {
+          return;
+        }
+        if (note.expanded) {
+          openPath(note.path);
+        }
+      })();
     },
-    [expandedDocs, spaceId, onChanged, onToast, openPath, load, patchNote],
+    [handleCardContentClick, openPath],
   );
 
   const onCardPointerDown = (event: ReactPointerEvent, note: NoteSummary) => {
@@ -1229,12 +1338,14 @@ export function GraphView({
     }
     const target = event.target as HTMLElement;
     const inContent = target.closest('[data-card-content]');
+    const fromContent = Boolean(inContent);
     if (inContent) {
       const interactive = target.closest(
         'input, button, a, .wikilink, .task-checkbox, summary, [data-code-copy], .tag',
       );
-      // Содержимое развёрнутой карточки — для выделения/прокрутки, компактной —
-      // для перетаскивания, кроме интерактивных элементов (ссылки, чекбоксы).
+      // Развёрнутое содержимое: клики обрабатываются телом карточки, без выделения текста.
+      // Компактное: клик по тексту открывает заметку, перетаскивание двигает карточку;
+      // интерактивные элементы (ссылки, чекбоксы) работают как обычно.
       if (note.expanded || interactive) {
         event.stopPropagation();
         return;
@@ -1310,6 +1421,11 @@ export function GraphView({
       },
       () => {
         if (!moved) {
+          if (fromContent) {
+            // Клик по тексту компактной карточки открывает заметку.
+            openPath(note.path);
+            return;
+          }
           // Двойной клик определяем сами: отмена pointerdown подавляет нативный dblclick.
           const now = Date.now();
           const last = lastCardClickRef.current;
@@ -1881,6 +1997,8 @@ export function GraphView({
     // Сцена рендерится в экранных координатах (world × zoom + pan) без CSS-transform:
     // это даёт чёткий текст на любом масштабе и избавляет WebKit от артефактов
     // перерисовки при перетаскивании карточек на зуме.
+    // Рендер в экранных координатах без CSS-transform: текст чёткий на любом
+    // масштабе. Плавность зума обеспечивается memo-телом карточки и rAF-батчингом.
     const style: CSSProperties = {
       left: card.x * zoom + viewport.panX,
       top: card.y * zoom + viewport.panY,
@@ -1996,45 +2114,22 @@ export function GraphView({
         {lowDetail ? (
           <div className="flex-1" />
         ) : note.expanded ? (
-          <div
-            data-card-content
-            ref={(element) => {
-              if (element) {
-                hydrateAttachmentImages(element);
-                void renderMermaidDiagrams(element);
-              }
-            }}
-            onClick={(event) => void handleCardContentClick(event, note)}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onContextMenu={(event) => event.stopPropagation()}
-            className="graph-card-content md-rendered"
-            dangerouslySetInnerHTML={{
-              __html: renderCardMarkdown(
-                expandedDocs.get(path)?.content ?? 'Загрузка содержимого…',
-                linkTitleList,
-                linkTitlesKey,
-              ),
-            }}
+          <GraphCardContent
+            note={note}
+            source={expandedDocs.get(path)?.content ?? 'Загрузка содержимого…'}
+            compact={false}
+            linkTitles={linkTitleList}
+            linkTitlesKey={linkTitlesKey}
+            onClick={onCardContentClick}
           />
         ) : note.markdownPreview || note.excerpt ? (
-          <div
-            data-card-content
-            ref={(element) => {
-              if (element) {
-                hydrateAttachmentImages(element);
-              }
-            }}
-            onClick={(event) => void handleCardContentClick(event, note)}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onContextMenu={(event) => event.stopPropagation()}
-            className="graph-card-content graph-card-compact md-rendered"
-            dangerouslySetInnerHTML={{
-              __html: renderCardMarkdown(
-                note.markdownPreview || note.excerpt,
-                linkTitleList,
-                linkTitlesKey,
-              ),
-            }}
+          <GraphCardContent
+            note={note}
+            source={note.markdownPreview || note.excerpt}
+            compact
+            linkTitles={linkTitleList}
+            linkTitlesKey={linkTitlesKey}
+            onClick={onCardContentClick}
           />
         ) : (
           <div className="flex-1" />
