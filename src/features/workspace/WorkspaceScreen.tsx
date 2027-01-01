@@ -444,6 +444,16 @@ export function WorkspaceScreen({
     [persistTabs],
   );
 
+  const handleRenamedInSpace = useCallback(
+    (spaceId: string, oldPath: string, newPath: string) => {
+      const next = tabsRef.current.map((tab) =>
+        tab.spaceId === spaceId && tab.notePath === oldPath ? { ...tab, notePath: newPath } : tab,
+      );
+      void persistTabs(next, activeTabIdRef.current);
+    },
+    [persistTabs],
+  );
+
   // ───────────── Начальная загрузка ─────────────
 
   useEffect(() => {
@@ -1251,6 +1261,9 @@ export function WorkspaceScreen({
                 handleRef={graphRef}
                 onOpenNote={(spaceId, path) => void openNoteTab(spaceId, path)}
                 onOpenBranch={(spaceId, path) => void openBranchTab(spaceId, path)}
+                onRenamed={(oldPath, newPath) =>
+                  handleRenamedInSpace(activeTab.spaceId, oldPath, newPath)
+                }
                 focusPath={
                   pendingGraphFocus?.spaceId === activeTab.spaceId ? pendingGraphFocus.path : null
                 }

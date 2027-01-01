@@ -1,7 +1,7 @@
 {
   "name": "treenote",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "TreeNote — локальные заметки как визуальное дерево карточек",
   "license": "MIT",
   "type": "module",

@@ -1234,3 +1234,60 @@ fn backup_export_and_restore_round_trip_keeps_notes_attachments_and_settings() {
         .collect();
     assert_eq!(space_names, vec!["Работа".to_string()]);
 }
+
+#[test]
+fn move_note_clears_unpinned_positions_but_keeps_pinned_in_subtree() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = open_vault(dir.path());
+    let space = vault.create_space("Inbox").unwrap();
+    let parent = vault.create_note(&space.id, "Родитель", None).unwrap();
+    let child = vault
+        .create_note(&space.id, "Ребёнок", Some(parent.path.clone()))
+        .unwrap();
+    let grandchild = vault
+        .create_note(&space.id, "Внук", Some(child.path.clone()))
+        .unwrap();
+    let new_parent = vault
+        .create_note(&space.id, "Новый родитель", None)
+        .unwrap();
+
+    vault
+        .set_note_pinned(&space.id, &parent.path, true, Some(500.0), Some(400.0))
+        .unwrap();
+    vault
+        .set_note_positions(
+            &space.id,
+            vec![
+                CardPosition {
+                    path: child.path.clone(),
+                    x: 700.0,
+                    y: 300.0,
+                },
+                CardPosition {
+                    path: grandchild.path.clone(),
+                    x: 900.0,
+                    y: 200.0,
+                },
+            ],
+        )
+        .unwrap();
+    vault
+        .set_note_pinned(&space.id, &grandchild.path, true, Some(900.0), Some(200.0))
+        .unwrap();
+
+    vault
+        .move_note(&space.id, &parent.path, Some(new_parent.path.clone()), None)
+        .unwrap();
+    let notes = vault.list_notes(&space.id).unwrap();
+    let moved = notes.iter().find(|n| n.path == parent.path).unwrap();
+    assert_eq!(moved.parent.as_deref(), Some(new_parent.path.as_str()));
+    assert!(moved.pinned);
+    assert_eq!((moved.x, moved.y), (Some(500.0), Some(400.0)));
+    let moved_child = notes.iter().find(|n| n.path == child.path).unwrap();
+    assert_eq!((moved_child.x, moved_child.y), (None, None));
+    let moved_grandchild = notes.iter().find(|n| n.path == grandchild.path).unwrap();
+    assert_eq!(
+        (moved_grandchild.x, moved_grandchild.y),
+        (Some(900.0), Some(200.0))
+    );
+}

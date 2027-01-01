@@ -19,8 +19,10 @@ import {
   Copy,
   Crosshair,
   FolderInput,
+  GripVertical,
   FolderMinus,
   LayoutGrid,
+  ListPlus,
   Maximize,
   Maximize2,
   Minimize2,
@@ -62,7 +64,12 @@ import {
 } from './geometry';
 import { layoutGraph, type LayoutRect } from './layout';
 import { findAdjacentCard, type NavigateDirection } from './navigation';
+import { planStructuralMove, type StructuralDrop } from './structure';
 import { createNoteNearSource } from './wikilinkPlacement';
+
+function compareNoteOrder(a: NoteSummary, b: NoteSummary): number {
+  return a.order - b.order || a.path.localeCompare(b.path);
+}
 
 const CARD_MARKDOWN_CACHE = new Map<string, string>();
 let cardMarkdownTitlesKey = '';
@@ -273,10 +280,19 @@ interface GraphViewProps {
   handleRef: MutableRefObject<GraphHandle | null>;
   onOpenNote: (spaceId: string, path: string) => void;
   onOpenBranch: (spaceId: string, path: string) => void;
+  onRenamed: (oldPath: string, newPath: string) => void;
   focusPath?: string | null;
   onFocusHandled?: () => void;
   onToast: (message: string) => void;
   onChanged: () => void;
+}
+
+interface CreateDraft {
+  kind: 'child' | 'sibling' | 'root';
+  parent: string | null;
+  afterPath: string | null;
+  anchorPath: string | null;
+  title: string;
 }
 
 type MenuState =
@@ -463,6 +479,7 @@ export function GraphView({
   spaceDir,
   onOpenNote,
   onOpenBranch,
+  onRenamed,
   focusPath = null,
   onFocusHandled,
   onToast,
@@ -482,8 +499,19 @@ export function GraphView({
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
   const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
   const [moveNotePath, setMoveNotePath] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CreateDraft | null>(null);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [dragState, setDragState] = useState<{ path: string; drop: StructuralDrop | null } | null>(
+    null,
+  );
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragGhostRef = useRef<HTMLDivElement | null>(null);
+  const draftSubmittingRef = useRef(false);
+  const skipRenameBlurRef = useRef(false);
+  const renameSubmittingRef = useRef(false);
+  const structuralCleanupRef = useRef<(() => void) | null>(null);
   const marqueeRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef(viewport);
   const selectionRef = useRef(selection);
@@ -762,19 +790,361 @@ export function GraphView({
     );
   }, []);
 
+  const startDraft = useCallback(
+    (kind: CreateDraft['kind'], parent: string | null, afterPath: string | null) => {
+      setMenu(null);
+      setRenamingPath(null);
+      draftSubmittingRef.current = false;
+      const anchorPath = kind === 'root' ? null : kind === 'sibling' ? afterPath : parent;
+      setDraft({ kind, parent, afterPath, anchorPath, title: '' });
+    },
+    [],
+  );
+
   const createNote = useCallback(
-    async (parent: string | null) => {
+    (parent: string | null) => {
+      startDraft(parent === null ? 'root' : 'child', parent, null);
+    },
+    [startDraft],
+  );
+
+  const commitDraft = useCallback(async () => {
+    if (draftSubmittingRef.current) {
+      return;
+    }
+    const current = draft;
+    if (!current) {
+      return;
+    }
+    const title = current.title.trim();
+    draftSubmittingRef.current = true;
+    setDraft(null);
+    if (!title) {
+      return;
+    }
+    try {
+      const created = await api.createNote(spaceId, title, current.parent);
+      if (current.kind === 'sibling' && current.afterPath) {
+        const target = notesRef.current.find((note) => note.path === current.afterPath);
+        if (target) {
+          const parent = target.parent;
+          const siblings = notesRef.current
+            .filter((note) => note.parent === parent && note.path !== created.path)
+            .sort(compareNoteOrder);
+          const index = siblings.findIndex((note) => note.path === target.path);
+          if (index >= 0) {
+            await api.moveNote(spaceId, created.path, parent, index + 1);
+          }
+        }
+      }
+      if (current.kind === 'child' && current.parent) {
+        const parentNote = notesRef.current.find((note) => note.path === current.parent);
+        if (parentNote?.collapsed) {
+          await api.setNoteCollapsed(spaceId, current.parent, false);
+        }
+      }
+      applySelection(new Set([created.path]));
+      setSelectedGroupId(null);
+      onChanged();
+      await load();
+    } catch (caught) {
+      onToast(errorMessage(caught));
+      void load();
+    }
+  }, [draft, spaceId, applySelection, onChanged, load, onToast]);
+
+  const cancelDraft = useCallback(() => {
+    draftSubmittingRef.current = true;
+    setDraft(null);
+  }, []);
+
+  const startRename = useCallback(
+    (note: NoteSummary) => {
+      setMenu(null);
+      setDraft(null);
+      skipRenameBlurRef.current = false;
+      renameSubmittingRef.current = false;
+      setRenamingPath(note.path);
+      setRenameDraft(note.title);
+      applySelection(new Set([note.path]));
+    },
+    [applySelection],
+  );
+
+  const cancelRename = useCallback(() => {
+    skipRenameBlurRef.current = true;
+    setRenamingPath(null);
+    setRenameDraft('');
+  }, []);
+
+  const commitRename = useCallback(
+    async (note: NoteSummary, fromBlur = false) => {
+      if (fromBlur && skipRenameBlurRef.current) {
+        skipRenameBlurRef.current = false;
+        return;
+      }
+      if (renameSubmittingRef.current) {
+        return;
+      }
+      const desired = renameDraft.trim();
+      setRenamingPath(null);
+      setRenameDraft('');
+      if (!desired || desired === note.title) {
+        return;
+      }
+      renameSubmittingRef.current = true;
       try {
-        const created = await api.createNote(spaceId, 'Новая заметка', parent);
-        applySelection(new Set([created.path]));
-        setSelectedGroupId(null);
+        const result = await api.renameNote(spaceId, note.path, desired);
+        if (result.note.path !== note.path) {
+          const saved = contentStates.current.get(note.path);
+          if (saved) {
+            contentStates.current.set(result.note.path, saved);
+            contentStates.current.delete(note.path);
+          }
+          onRenamed(note.path, result.note.path);
+          applySelection(new Set([result.note.path]));
+        }
+        if (result.updatedLinks > 0) {
+          onToast(`Ссылки на заметку обновлены: ${result.updatedLinks}`);
+        }
         onChanged();
         await load();
       } catch (caught) {
         onToast(errorMessage(caught));
+      } finally {
+        renameSubmittingRef.current = false;
+      }
+    },
+    [renameDraft, spaceId, onRenamed, applySelection, onChanged, load, onToast],
+  );
+
+  useEffect(() => {
+    if (!draft && !renamingPath) {
+      return undefined;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) {
+        return;
+      }
+      if (draft) {
+        if (target.closest('[data-draft-card]')) {
+          return;
+        }
+        void commitDraft();
+        return;
+      }
+      if (renamingPath) {
+        if (target.closest('[data-rename-input]')) {
+          return;
+        }
+        const note = notesRef.current.find((item) => item.path === renamingPath);
+        if (note) {
+          skipRenameBlurRef.current = true;
+          void commitRename(note);
+        }
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [draft, renamingPath, commitDraft, commitRename]);
+
+  const moveNoteToRoot = useCallback(
+    async (note: NoteSummary) => {
+      try {
+        await api.moveNote(spaceId, note.path, null, null);
+        applySelection(new Set([note.path]));
+        onChanged();
+        await load();
+      } catch (caught) {
+        onToast(errorMessage(caught));
+        void load();
       }
     },
     [spaceId, applySelection, onChanged, load, onToast],
+  );
+
+  const applyStructuralDrop = useCallback(
+    async (movingPath: string, drop: StructuralDrop) => {
+      if (drop.kind === 'invalid') {
+        return;
+      }
+      const plan = planStructuralMove(notesRef.current, movingPath, drop);
+      if (!plan) {
+        return;
+      }
+      const { newParent, index } = plan;
+      try {
+        if (drop.kind === 'child' && drop.target) {
+          const target = notesRef.current.find((note) => note.path === drop.target);
+          if (target?.collapsed) {
+            await api.setNoteCollapsed(spaceId, drop.target, false);
+          }
+        }
+        await api.moveNote(spaceId, movingPath, newParent, index);
+        applySelection(new Set([movingPath]));
+        onChanged();
+        await load();
+      } catch (caught) {
+        onToast(errorMessage(caught));
+        void load();
+      }
+    },
+    [spaceId, applySelection, onChanged, load, onToast],
+  );
+
+  const computeStructuralDrop = useCallback(
+    (clientX: number, clientY: number, movingPath: string): StructuralDrop | null => {
+      const el = containerRef.current;
+      if (!el) {
+        return null;
+      }
+      const rect = el.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const world = screenToWorld(viewportRef.current, clientX - rect.left, clientY - rect.top);
+      const layoutNow = layoutRef.current;
+      let targetPath: string | null = null;
+      for (let i = layoutNow.order.length - 1; i >= 0; i -= 1) {
+        const candidate = layoutNow.order[i];
+        if (!candidate) {
+          continue;
+        }
+        const card = layoutNow.cards.get(candidate);
+        if (card && pointInRect(world, card)) {
+          if (candidate === movingPath) {
+            return { kind: 'invalid', target: null };
+          }
+          targetPath = candidate;
+          break;
+        }
+      }
+      if (!targetPath) {
+        return { kind: 'root', target: null };
+      }
+      let current: string | null = targetPath;
+      const seen = new Set<string>();
+      while (current && !seen.has(current)) {
+        if (current === movingPath) {
+          return { kind: 'invalid', target: targetPath };
+        }
+        seen.add(current);
+        current = notesRef.current.find((note) => note.path === current)?.parent ?? null;
+      }
+      const targetCard = layoutNow.cards.get(targetPath);
+      if (!targetCard) {
+        return { kind: 'root', target: null };
+      }
+      const relativeY = (world.y - targetCard.y) / Math.max(1, targetCard.height);
+      if (relativeY < 0.25) {
+        return { kind: 'before', target: targetPath };
+      }
+      if (relativeY > 0.75) {
+        return { kind: 'after', target: targetPath };
+      }
+      return { kind: 'child', target: targetPath };
+    },
+    [],
+  );
+
+  const startStructuralDrag = (
+    start: { clientX: number; clientY: number },
+    note: NoteSummary,
+    alreadyMoved = false,
+  ) => {
+    structuralCleanupRef.current?.();
+    applySelection(new Set([note.path]));
+    setSelectedGroupId(null);
+    setMenu(null);
+    setDraft(null);
+    setRenamingPath(null);
+    const ghost = dragGhostRef.current;
+    if (ghost) {
+      ghost.textContent = note.title;
+      ghost.style.display = 'block';
+    }
+    const updateGhost = (clientX: number, clientY: number) => {
+      if (ghost) {
+        ghost.style.transform = `translate(${clientX + 14}px, ${clientY + 14}px)`;
+      }
+    };
+    updateGhost(start.clientX, start.clientY);
+    let active = true;
+    let moved = alreadyMoved;
+    let lastKey = '__init__';
+    let cleanup = () => {};
+    setDragState({ path: note.path, drop: null });
+    const onMove = (event: PointerEvent) => {
+      if (!active) {
+        return;
+      }
+      if (!moved && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) >= 3) {
+        moved = true;
+      }
+      updateGhost(event.clientX, event.clientY);
+      if (!moved) {
+        return;
+      }
+      const drop = computeStructuralDrop(event.clientX, event.clientY, note.path);
+      const key = drop ? `${drop.kind}:${drop.target ?? ''}` : 'none';
+      if (key !== lastKey) {
+        lastKey = key;
+        setDragState({ path: note.path, drop });
+      }
+    };
+    const onUp = (event: PointerEvent) => {
+      if (!active) {
+        return;
+      }
+      const drop = moved ? computeStructuralDrop(event.clientX, event.clientY, note.path) : null;
+      cleanup();
+      if (drop && drop.kind !== 'invalid') {
+        void applyStructuralDrop(note.path, drop);
+      }
+    };
+    const onCancel = () => {
+      cleanup();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cleanup();
+      }
+    };
+    cleanup = () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (ghost) {
+        ghost.style.display = 'none';
+      }
+      setDragState(null);
+      structuralCleanupRef.current = null;
+    };
+    structuralCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown, true);
+  };
+
+  useEffect(
+    () => () => {
+      structuralCleanupRef.current?.();
+    },
+    [],
   );
 
   const openPath = useCallback(
@@ -1467,14 +1837,33 @@ export function GraphView({
       return;
     }
     if (event.shiftKey) {
-      const next = new Set(selectionRef.current);
-      if (next.has(note.path)) {
-        next.delete(note.path);
-      } else {
-        next.add(note.path);
-      }
-      applySelection(next);
-      setSelectedGroupId(null);
+      const shiftStart = { x: event.clientX, y: event.clientY };
+      let structuralStarted = false;
+      beginPointerSession(
+        (moveEvent) => {
+          if (structuralStarted) {
+            return;
+          }
+          if (Math.hypot(moveEvent.clientX - shiftStart.x, moveEvent.clientY - shiftStart.y) < 4) {
+            return;
+          }
+          structuralStarted = true;
+          startStructuralDrag(moveEvent, note, true);
+        },
+        () => {
+          if (structuralStarted) {
+            return;
+          }
+          const next = new Set(selectionRef.current);
+          if (next.has(note.path)) {
+            next.delete(note.path);
+          } else {
+            next.add(note.path);
+          }
+          applySelection(next);
+          setSelectedGroupId(null);
+        },
+      );
       return;
     }
     if (!selectionRef.current.has(note.path)) {
@@ -1868,11 +2257,23 @@ export function GraphView({
   const createChild = useCallback(() => {
     const parent = selectionRef.current.values().next().value as string | undefined;
     if (parent) {
-      void createNote(parent);
+      startDraft('child', parent, null);
     } else {
       onToast('Сначала выберите карточку, к которой нужна дочерняя');
     }
-  }, [createNote, onToast]);
+  }, [startDraft, onToast]);
+
+  const renameSelected = useCallback(() => {
+    const path = selectionRef.current.values().next().value as string | undefined;
+    if (!path) {
+      onToast('Сначала выберите карточку');
+      return;
+    }
+    const note = notesRef.current.find((item) => item.path === path);
+    if (note) {
+      startRename(note);
+    }
+  }, [startRename, onToast]);
 
   const openBranchSelected = useCallback(() => {
     const first = selectionRef.current.values().next().value as string | undefined;
@@ -1884,6 +2285,8 @@ export function GraphView({
   const actionsRef = useRef({
     createNote,
     createChild,
+    renameSelected,
+    startRename,
     autoLayout,
     unpinAll,
     collapseAll,
@@ -1902,6 +2305,8 @@ export function GraphView({
     actionsRef.current = {
       createNote,
       createChild,
+      renameSelected,
+      startRename,
       autoLayout,
       unpinAll,
       collapseAll,
@@ -1984,6 +2389,9 @@ export function GraphView({
       } else if (event.key === ' ' && actions.selectionRef.current.size > 0) {
         event.preventDefault();
         actions.toggleSelectedCollapse();
+      } else if (event.key === 'F2' && actions.selectionRef.current.size === 1) {
+        event.preventDefault();
+        actions.renameSelected();
       } else if (event.key === 'Enter' && actions.selectionRef.current.size > 0) {
         event.preventDefault();
         actions.openSelected();
@@ -2087,6 +2495,8 @@ export function GraphView({
     }
     const color = paletteColor(note.color);
     const isSelected = selection.has(path);
+    const drop = dragState?.drop?.target === path ? dragState.drop : null;
+    const isDragSource = dragState?.path === path;
     const hasChildren = childrenInfo.hasChildren(path);
     const hidden = childrenInfo.descendants.get(path) ?? 0;
     const zoom = viewport.zoom;
@@ -2113,6 +2523,9 @@ export function GraphView({
       transformOrigin: 'top left',
       zIndex: isSelected ? 10 : 1,
     } as unknown as CSSProperties;
+    if (isDragSource) {
+      style.opacity = 0.5;
+    }
     if (color) {
       style.borderColor = color.hex;
       style.backgroundColor = withAlpha(color.hex, 0.08);
@@ -2124,6 +2537,11 @@ export function GraphView({
       style.boxShadow = `0 0 0 ${2 * screenUnit}px var(--accent), 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.28)`;
     } else if (color) {
       style.boxShadow = `inset ${3 * screenUnit}px 0 0 ${color.hex}, 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.2)`;
+    }
+    if (drop?.kind === 'child') {
+      style.boxShadow = `0 0 0 ${3 * screenUnit}px var(--accent), 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.28)`;
+    } else if (drop?.kind === 'invalid') {
+      style.boxShadow = `0 0 0 ${3 * screenUnit}px #e06c75, 0 ${10 * screenUnit}px ${24 * screenUnit}px rgb(0 0 0 / 0.25)`;
     }
     return (
       <div
@@ -2153,15 +2571,92 @@ export function GraphView({
           }
           setMenu({ kind: 'card', x: event.clientX, y: event.clientY, path });
         }}
-        className="flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
+        className="group flex cursor-default flex-col overflow-hidden rounded-xl border border-line bg-panel text-left shadow-lg shadow-black/15 select-none"
       >
         <div className="flex shrink-0 items-start justify-between gap-[0.3em] px-[0.95em] pt-[0.75em]">
-          <h3
-            className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
-          >
-            {note.title}
-          </h3>
+          {renamingPath === path ? (
+            <input
+              data-no-drag
+              data-rename-input
+              autoFocus
+              value={renameDraft}
+              onChange={(event) => setRenameDraft(event.target.value)}
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={() => void commitRename(note, true)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRename();
+                }
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+              onDoubleClick={(event) => event.stopPropagation()}
+              aria-label="Название заметки"
+              spellCheck={false}
+              className="min-w-0 flex-1 rounded bg-canvas px-1 text-[1em] leading-snug font-semibold text-ink outline-none ring-1 ring-accent"
+            />
+          ) : (
+            <h3
+              className={`${customSize ? '' : 'line-clamp-2 '}min-w-0 flex-1 text-[1em] leading-snug font-semibold break-words text-ink`}
+            >
+              {note.title}
+            </h3>
+          )}
           <div className="flex shrink-0 items-center gap-[0.12em] text-[0.8em]">
+            <button
+              type="button"
+              data-no-drag
+              title="Перетащить в дереве: изменить родителя или порядок"
+              aria-label="Перетащить в дереве"
+              onPointerDown={(event) => {
+                if (event.button !== 0) {
+                  return;
+                }
+                event.stopPropagation();
+                event.preventDefault();
+                startStructuralDrag(event, note);
+              }}
+              className={`rounded-md p-[0.25em] text-muted transition-opacity hover:bg-line/60 hover:text-ink ${
+                isSelected
+                  ? 'pointer-events-auto opacity-100'
+                  : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+              }`}
+            >
+              <GripVertical className="size-[1em]" aria-hidden />
+            </button>
+            <button
+              type="button"
+              data-no-drag
+              title="Создать дочернюю заметку"
+              aria-label="Создать дочернюю заметку"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                startDraft('child', note.path, null);
+              }}
+              className="pointer-events-none rounded-md p-[0.25em] text-muted opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-line/60 hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100"
+            >
+              <Plus className="size-[1em]" aria-hidden />
+            </button>
+            <button
+              type="button"
+              data-no-drag
+              title="Создать соседнюю заметку"
+              aria-label="Создать соседнюю заметку"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                startDraft('sibling', note.parent, note.path);
+              }}
+              className="pointer-events-none rounded-md p-[0.25em] text-muted opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-line/60 hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100"
+            >
+              <ListPlus className="size-[1em]" aria-hidden />
+            </button>
             {pinned && (
               <button
                 type="button"
@@ -2260,6 +2755,49 @@ export function GraphView({
       </div>
     );
   };
+
+  let draftStyle: CSSProperties | null = null;
+  if (draft) {
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    const containerWidth = containerRect?.width ?? 900;
+    const containerHeight = containerRect?.height ?? 700;
+    const anchorCard = draft.anchorPath ? layout.cards.get(draft.anchorPath) : null;
+    let left = containerWidth / 2 - 134;
+    let top = containerHeight / 2 - 54;
+    if (anchorCard) {
+      const ax = anchorCard.x * viewport.zoom + viewport.panX;
+      const ay = anchorCard.y * viewport.zoom + viewport.panY;
+      const aw = anchorCard.width * viewport.zoom;
+      const ah = anchorCard.height * viewport.zoom;
+      if (draft.kind === 'sibling') {
+        left = ax;
+        top = ay + ah + 12;
+      } else {
+        left = ax + aw + 16;
+        top = ay;
+      }
+    }
+    left = Math.min(Math.max(12, left), Math.max(12, containerWidth - 286));
+    top = Math.min(Math.max(12, top), Math.max(12, containerHeight - 112));
+    draftStyle = { left, top };
+  }
+  const dropTargetCard =
+    dragState?.drop && dragState.drop.target
+      ? (layout.cards.get(dragState.drop.target) ?? null)
+      : null;
+  const dropLineStyle: CSSProperties | null =
+    dragState?.drop &&
+    dropTargetCard &&
+    (dragState.drop.kind === 'before' || dragState.drop.kind === 'after')
+      ? {
+          left: dropTargetCard.x * viewport.zoom + viewport.panX,
+          top:
+            dropTargetCard.y * viewport.zoom +
+            viewport.panY +
+            (dragState.drop.kind === 'before' ? -3 : dropTargetCard.height * viewport.zoom - 1),
+          width: dropTargetCard.width * viewport.zoom,
+        }
+      : null;
 
   const isReady = notes !== null;
   const isEmpty = isReady && (notes?.length ?? 0) === 0;
@@ -2444,6 +2982,57 @@ export function GraphView({
           className="pointer-events-none absolute z-20 rounded-sm border border-accent bg-accent-soft"
           style={{ display: 'none' }}
         />
+
+        {dropLineStyle && (
+          <div
+            className="pointer-events-none absolute z-40 h-[3px] rounded-full bg-accent shadow-[0_0_0_1px_var(--panel)]"
+            style={dropLineStyle}
+          />
+        )}
+        {dragState?.drop?.kind === 'root' && (
+          <div className="pointer-events-none absolute top-4 left-1/2 z-40 -translate-x-1/2 rounded-xl border border-accent/60 bg-panel/95 px-3 py-1.5 text-xs font-medium text-accent shadow-xl">
+            Перенести в корень пространства
+          </div>
+        )}
+        {dragState?.drop?.kind === 'invalid' && (
+          <div className="pointer-events-none absolute top-4 left-1/2 z-40 -translate-x-1/2 rounded-xl border border-red-400/60 bg-panel/95 px-3 py-1.5 text-xs font-medium text-red-300 shadow-xl">
+            Нельзя перенести заметку внутрь себя или её ветки
+          </div>
+        )}
+        {draft && draftStyle && (
+          <div
+            data-no-drag
+            data-draft-card
+            className="absolute z-40 w-[268px] rounded-xl border border-accent bg-panel p-2 shadow-2xl"
+            style={draftStyle}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <input
+              key={`${draft.kind}:${draft.anchorPath ?? 'root'}`}
+              autoFocus
+              data-no-drag
+              value={draft.title}
+              onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+              onFocus={(event) => event.currentTarget.select()}
+              onBlur={() => void commitDraft()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void commitDraft();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelDraft();
+                }
+              }}
+              placeholder="Название заметки"
+              aria-label="Название новой заметки"
+              spellCheck={false}
+              className="w-full rounded-lg border border-line bg-canvas px-2 py-1.5 text-sm text-ink outline-none focus:border-accent/70"
+            />
+            <p className="mt-1 px-1 text-[10px] text-muted">Enter — создать · Esc — отменить</p>
+          </div>
+        )}
       </div>
 
       {focusBranchPath && focusNoteTitle && (
@@ -2672,6 +3261,30 @@ export function GraphView({
                   >
                     Открыть ветку
                   </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      startRename(menuNote);
+                    }}
+                  >
+                    <Pencil size={13} aria-hidden /> Переименовать
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      startDraft('child', menuNote.path, null);
+                    }}
+                  >
+                    <Plus size={13} aria-hidden /> Дочерняя заметка
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      setMenu(null);
+                      startDraft('sibling', menuNote.parent, menuNote.path);
+                    }}
+                  >
+                    <ListPlus size={13} aria-hidden /> Соседняя заметка
+                  </MenuItem>
                   <div className="my-1 border-t border-line" />
                 </>
               )}
@@ -2737,6 +3350,16 @@ export function GraphView({
                   >
                     <Copy size={13} aria-hidden /> Дублировать
                   </MenuItem>
+                  {menuNote.parent !== null && (
+                    <MenuItem
+                      onClick={() => {
+                        setMenu(null);
+                        void moveNoteToRoot(menuNote);
+                      }}
+                    >
+                      <FolderInput size={13} aria-hidden /> В корень
+                    </MenuItem>
+                  )}
                   <MenuItem
                     onClick={() => {
                       setMenu(null);
@@ -2825,6 +3448,11 @@ export function GraphView({
           )}
         </div>
       )}
+
+      <div
+        ref={dragGhostRef}
+        className="pointer-events-none fixed top-0 left-0 z-[120] hidden max-w-[280px] truncate rounded-lg border border-accent bg-panel/95 px-2.5 py-1.5 text-xs font-semibold text-ink shadow-2xl"
+      />
 
       {/* Диалоги */}
       {prompt && <PromptDialog request={prompt} onClose={() => setPrompt(null)} />}

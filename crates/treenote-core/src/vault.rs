@@ -1586,6 +1586,20 @@ impl Vault {
                     .cmp(&space.notes[b].order)
                     .then_with(|| a.cmp(b))
             });
+            // Всё перемещаемое поддерево: незакреплённые карточки встают
+            // по авто-раскладке на новом месте, закреплённые сохраняют позицию.
+            let mut subtree: Vec<String> = vec![path.to_string()];
+            let mut cursor = 0;
+            while cursor < subtree.len() {
+                let current = subtree[cursor].clone();
+                cursor += 1;
+                for (key, meta) in space.notes.iter() {
+                    if meta.parent.as_deref() == Some(current.as_str()) && !subtree.contains(key) {
+                        subtree.push(key.clone());
+                    }
+                }
+            }
+
             let insert_at = index
                 .map(|i| i.clamp(0, new_siblings.len() as i64) as usize)
                 .unwrap_or(new_siblings.len());
@@ -1596,9 +1610,14 @@ impl Vault {
                 if key == path {
                     meta.parent = new_parent.clone();
                     meta.order = i as i64;
-                    // На новом месте карточка встаёт по авто-раскладке.
-                    meta.x = None;
-                    meta.y = None;
+                }
+            }
+            for key in &subtree {
+                if let Some(meta) = space.notes.get_mut(key) {
+                    if !meta.pinned {
+                        meta.x = None;
+                        meta.y = None;
+                    }
                 }
             }
             space.updated_at = now_ms();
