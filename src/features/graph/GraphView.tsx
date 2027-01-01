@@ -2639,7 +2639,11 @@ export function GraphView({
                 event.stopPropagation();
                 startDraft('child', note.path, null);
               }}
-              className="pointer-events-none rounded-md p-[0.25em] text-muted opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-line/60 hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100"
+              className={`rounded-md p-[0.25em] text-muted transition-opacity hover:bg-line/60 hover:text-ink ${
+                isSelected
+                  ? 'pointer-events-auto opacity-100'
+                  : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+              }`}
             >
               <Plus className="size-[1em]" aria-hidden />
             </button>
@@ -2653,7 +2657,11 @@ export function GraphView({
                 event.stopPropagation();
                 startDraft('sibling', note.parent, note.path);
               }}
-              className="pointer-events-none rounded-md p-[0.25em] text-muted opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 hover:bg-line/60 hover:text-ink focus-visible:pointer-events-auto focus-visible:opacity-100"
+              className={`rounded-md p-[0.25em] text-muted transition-opacity hover:bg-line/60 hover:text-ink ${
+                isSelected
+                  ? 'pointer-events-auto opacity-100'
+                  : 'pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+              }`}
             >
               <ListPlus className="size-[1em]" aria-hidden />
             </button>
